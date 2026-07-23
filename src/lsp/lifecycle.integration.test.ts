@@ -100,7 +100,7 @@ async function expectProcessesToExit(records: ProcessRecord[]): Promise<void> {
 }
 
 async function writeConfig(
-  mode: 'server' | 'wrapper' | 'fail-initialize',
+  mode: 'server' | 'wrapper' | 'fail-initialize' | 'hang-initialize',
   restartInterval?: number
 ): Promise<string> {
   const configPath = join(testDirectory, `cclsp-${mode}.json`);
@@ -366,6 +366,58 @@ describe('cclsp lifecycle integration', () => {
   });
 
   describe('MCP host lifecycle', () => {
+    it(
+      'starts configured servers for a cold workspace-symbol request',
+      async () => {
+        const mcp = spawnMcp(await writeConfig('server'));
+        await initializeMcp(mcp);
+        expect(readProcessRecords()).toHaveLength(0);
+
+        const response = await mcp.request('tools/call', {
+          name: 'find_workspace_symbols',
+          arguments: { query: 'mock' },
+        });
+
+        expect(response.error).toBeUndefined();
+        expect(response.result?.content?.[0]?.text).toContain('mockSymbol');
+        const records = readProcessRecords();
+        expect(records.some(({ role }) => role === 'server')).toBe(true);
+
+        mcp.child.stdin?.end();
+        const exit = await waitForChildExit(mcp.child);
+        expect(exit).toEqual({ code: 0, signal: null });
+        await expectProcessesToExit(records);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it('stops an LSP tree that is still waiting for its initialize response', async () => {
+      const mcp = spawnMcp(await writeConfig('hang-initialize'));
+      await initializeMcp(mcp);
+
+      const activation = mcp
+        .request('tools/call', {
+          name: 'get_hover',
+          arguments: {
+            file_path: sourceFilePath,
+            line: 1,
+            character: 1,
+          },
+        })
+        .catch((error: unknown) => error);
+      await waitFor(
+        () => readProcessRecords().some(({ role }) => role === 'server'),
+        'initializing language server startup'
+      );
+      const records = readProcessRecords();
+
+      mcp.child.stdin?.end();
+      const exit = await waitForChildExit(mcp.child, 4_000);
+      expect(exit).toEqual({ code: 0, signal: null });
+      await expectProcessesToExit(records);
+      expect(await activation).toBeInstanceOf(Error);
+    });
+
     it('shuts down an active language-server tree when stdin reaches EOF', async () => {
       const mcp = spawnMcp(await writeConfig('wrapper'));
       await initializeMcp(mcp);

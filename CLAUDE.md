@@ -165,7 +165,7 @@ The implementation handles LSP protocol specifics:
 - JSON-RPC 2.0 message format
 - Request/response correlation via ID tracking
 - Server initialization handshake
-- Lazy server startup on the first matching MCP tool request
+- Lazy server startup: path-based tools start one matching server, while workspace-symbol requests start configured servers on demand
 - Complete process-tree cleanup on MCP disconnect, stdin closure, or process signals
 - Automatic server restart based on configured intervals
 - Manual server restart via MCP tool

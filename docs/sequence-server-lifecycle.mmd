@@ -17,7 +17,8 @@ sequenceDiagram
     IT->>IT: registerTools() and connect stdio transport
     Note over IT,LS: Startup does not scan the repository<br/>or preload configured language servers
 
-    Note over IT,LS: === LAZY START (FIRST MATCHING TOOL REQUEST) ===
+    Note over IT,LS: === LAZY START (FIRST TOOL REQUEST THAT NEEDS LSP) ===
+    Note over LC,LS: Path-based tools start one matching server.<br/>workspace/symbol starts every configured server on demand<br/>and aggregates successful responses.
 
     IT->>LC: findDefinition("file.ts", position)
     LC->>SM: getServer(serverConfig)
@@ -25,11 +26,11 @@ sequenceDiagram
     alt Server already running
         SM-->>LC: cached ServerState
     else Server startup already in progress
-        SM->>SM: await serversStarting promise
+        SM->>SM: await serversStarting.ready
         SM-->>LC: shared ServerState
     else First matching request
-        SM->>SM: store promise in serversStarting
         SM->>LS: spawn(command, args, { stdio: pipe, detached: POSIX })
+        SM->>SM: create ServerState and store<br/>{ state, ready } in serversStarting
         SM->>AR: getAdapter(serverConfig)
         AR-->>SM: adapter or undefined
 
@@ -52,7 +53,7 @@ sequenceDiagram
             Note over SM: Timer stored in ServerState
         end
 
-        SM->>SM: move result from serversStarting to servers
+        SM->>SM: cache ServerState in servers<br/>and delete startup record
         SM-->>LC: ServerState
     end
 
@@ -90,12 +91,13 @@ sequenceDiagram
     Note over IT: A 5-second fallback bounds total shutdown time
     IT->>LC: dispose()
     LC->>SM: dispose()
-    SM->>SM: mark disposed and await in-flight startups
+    SM->>SM: mark disposed and capture<br/>running plus starting ServerState objects
 
-    loop For each running or newly-started server
+    loop For each running or starting server
         SM->>SM: stopServer(serverState)
         Note over SM,PT: stopServer is idempotent and uses<br/>LSP shutdown/exit plus process-tree teardown
     end
 
+    SM->>SM: await startup readiness settlement
     SM->>SM: clear servers and serversStarting
     IT->>IT: close MCP server unless transport already closed

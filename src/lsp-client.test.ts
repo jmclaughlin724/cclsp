@@ -143,82 +143,6 @@ describe('LSPClient', () => {
     expect(client).toBeDefined();
   });
 
-  describe('preloadServers', () => {
-    it('should scan directory and find file extensions', async () => {
-      // Create test files with different extensions
-      await writeFile(join(TEST_DIR, 'test.ts'), 'console.log("test");');
-      await writeFile(join(TEST_DIR, 'test.js'), 'console.log("test");');
-      await writeFile(join(TEST_DIR, 'test.py'), 'print("test")');
-
-      const client = new LSPClient(TEST_CONFIG_PATH);
-
-      // Mock process.stderr.write to capture output
-      const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
-
-      // Mock serverManager.getServer to avoid actually starting LSP servers
-      const getServerSpy = spyOn((client as any).serverManager, 'getServer').mockImplementation(
-        async () => ({
-          process: { kill: jest.fn() },
-          initialized: true,
-          documentManager: createMockDocumentManager(),
-        })
-      );
-
-      await client.preloadServers(false);
-
-      // Should attempt to start TypeScript server for .ts and .js files
-      expect(getServerSpy).toHaveBeenCalled();
-
-      stderrSpy.mockRestore();
-      getServerSpy.mockRestore();
-    });
-
-    it('should handle missing .gitignore gracefully', async () => {
-      // Create test file without .gitignore
-      await writeFile(join(TEST_DIR, 'test.ts'), 'console.log("test");');
-
-      const client = new LSPClient(TEST_CONFIG_PATH);
-
-      // Mock serverManager.getServer
-      const getServerSpy = spyOn((client as any).serverManager, 'getServer').mockImplementation(
-        async () => ({
-          process: { kill: jest.fn() },
-          initialized: true,
-          documentManager: createMockDocumentManager(),
-        })
-      );
-
-      // Should not throw error
-      await expect(async () => {
-        await client.preloadServers(false);
-      }).not.toThrow();
-
-      getServerSpy.mockRestore();
-    });
-
-    it.skip('should handle preloading errors gracefully', async () => {
-      await writeFile(join(TEST_DIR, 'test.ts'), 'console.log("test");');
-
-      const client = new LSPClient(TEST_CONFIG_PATH);
-
-      const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
-
-      // Mock serverManager.getServer to throw error
-      const getServerSpy = spyOn((client as any).serverManager, 'getServer').mockRejectedValue(
-        new Error('Failed to start server')
-      );
-
-      // Should complete without throwing
-      await client.preloadServers(false);
-
-      // Should have logged the error to stderr
-      expect(stderrSpy).toHaveBeenCalled();
-
-      getServerSpy.mockRestore();
-      stderrSpy.mockRestore();
-    });
-  });
-
   describe('initialization promise behavior', () => {
     it.skip('should wait for initialization on first call and pass through on subsequent calls', async () => {
       const client = new LSPClient(TEST_CONFIG_PATH);
@@ -1116,7 +1040,7 @@ describe('LSPClient', () => {
   });
 
   describe('workspaceSymbol', () => {
-    it('should return symbols matching query', async () => {
+    it('should start the configured server and return matching symbols', async () => {
       const client = new LSPClient(TEST_CONFIG_PATH);
 
       const mockSymbols = [
@@ -1156,26 +1080,32 @@ describe('LSPClient', () => {
         adapter: undefined,
       };
 
-      // Mock servers map
-      (client as any).serverManager.getRunningServers().set('test-key', mockServerState);
+      const getServerSpy = spyOn((client as any).serverManager, 'getServer').mockResolvedValue(
+        mockServerState
+      );
 
       const result = await client.workspaceSymbol('test');
 
       expect(result).toEqual(mockSymbols);
+      expect(getServerSpy).toHaveBeenCalledTimes(1);
       expect(mockTransport.sendRequest).toHaveBeenCalledWith(
         'workspace/symbol',
         { query: 'test' },
         30000
       );
+      getServerSpy.mockRestore();
     });
 
-    it('should return empty array when no servers running', async () => {
+    it('should return an empty array when the configured server fails to start', async () => {
       const client = new LSPClient(TEST_CONFIG_PATH);
+      const getServerSpy = spyOn((client as any).serverManager, 'getServer').mockRejectedValue(
+        new Error('mock startup failure')
+      );
 
-      // serverManager starts with an empty servers map by default
       const result = await client.workspaceSymbol('test');
 
       expect(result).toEqual([]);
+      getServerSpy.mockRestore();
     });
 
     it('should return empty array when result is not an array', async () => {
@@ -1193,11 +1123,79 @@ describe('LSPClient', () => {
         adapter: undefined,
       };
 
-      (client as any).serverManager.getRunningServers().set('test-key', mockServerState);
+      const getServerSpy = spyOn((client as any).serverManager, 'getServer').mockResolvedValue(
+        mockServerState
+      );
 
       const result = await client.workspaceSymbol('test');
 
       expect(result).toEqual([]);
+      getServerSpy.mockRestore();
+    });
+
+    it('should aggregate symbols from every configured server', async () => {
+      const multiServerConfigPath = join(TEST_DIR, 'workspace-config.json');
+      await writeFile(
+        multiServerConfigPath,
+        JSON.stringify({
+          servers: [
+            {
+              extensions: ['ts'],
+              command: ['typescript-language-server', '--stdio'],
+              rootDir: TEST_DIR,
+            },
+            {
+              extensions: ['py'],
+              command: ['pylsp'],
+              rootDir: TEST_DIR,
+            },
+          ],
+        })
+      );
+      const client = new LSPClient(multiServerConfigPath);
+      const typescriptSymbol = {
+        name: 'typescriptSymbol',
+        kind: 12,
+        location: {
+          uri: pathToUri(MOCK_TEST_TS),
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 16 },
+          },
+        },
+      };
+      const pythonSymbol = {
+        name: 'pythonSymbol',
+        kind: 12,
+        location: {
+          uri: pathToUri(join(tmpdir(), 'test.py')),
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 12 },
+          },
+        },
+      };
+      const getServerSpy = spyOn((client as any).serverManager, 'getServer')
+        .mockResolvedValueOnce({
+          initializationPromise: Promise.resolve(),
+          transport: createMockTransport({
+            sendRequest: jest.fn().mockResolvedValue([typescriptSymbol]),
+          }),
+          adapter: undefined,
+        })
+        .mockResolvedValueOnce({
+          initializationPromise: Promise.resolve(),
+          transport: createMockTransport({
+            sendRequest: jest.fn().mockResolvedValue([pythonSymbol]),
+          }),
+          adapter: undefined,
+        });
+
+      const result = await client.workspaceSymbol('Symbol');
+
+      expect(result).toEqual([typescriptSymbol, pythonSymbol]);
+      expect(getServerSpy).toHaveBeenCalledTimes(2);
+      getServerSpy.mockRestore();
     });
   });
 

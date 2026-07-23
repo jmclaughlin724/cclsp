@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const fixturePath = fileURLToPath(import.meta.url);
 const processLogPath = process.env.CCLSP_TEST_PROCESS_LOG;
@@ -36,6 +37,10 @@ if (mode === 'wrapper') {
 
   function handleMessage(message) {
     if (message.method === 'initialize' && message.id !== undefined) {
+      if (mode === 'hang-initialize') {
+        return;
+      }
+
       if (mode === 'fail-initialize') {
         send({
           jsonrpc: '2.0',
@@ -52,6 +57,7 @@ if (mode === 'wrapper') {
           capabilities: {
             hoverProvider: true,
             textDocumentSync: 1,
+            workspaceSymbolProvider: true,
           },
         },
       });
@@ -77,6 +83,27 @@ if (mode === 'wrapper') {
         jsonrpc: '2.0',
         id: message.id,
         result: { contents: 'mock hover' },
+      });
+      return;
+    }
+
+    if (message.method === 'workspace/symbol' && message.id !== undefined) {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: [
+          {
+            name: 'mockSymbol',
+            kind: 12,
+            location: {
+              uri: pathToFileURL(join(process.cwd(), 'source.ts')).href,
+              range: {
+                start: { line: 0, character: 0 },
+                end: { line: 0, character: 10 },
+              },
+            },
+          },
+        ],
       });
       return;
     }

@@ -15,6 +15,11 @@ import type {
   ServerState,
 } from './types.js';
 
+interface ServerStartup {
+  state: ServerState;
+  ready: Promise<ServerState>;
+}
+
 /**
  * Manages LSP server process lifecycles.
  *
@@ -28,7 +33,7 @@ import type {
  */
 export class ServerManager {
   private readonly servers: Map<string, ServerState> = new Map();
-  private readonly serversStarting: Map<string, Promise<ServerState>> = new Map();
+  private readonly serversStarting: Map<string, ServerStartup> = new Map();
   private readonly serversStopping: WeakMap<ServerState, Promise<void>> = new WeakMap();
   private disposePromise: Promise<void> | undefined;
   private disposed = false;
@@ -55,34 +60,30 @@ export class ServerManager {
     }
 
     // Check if server is currently starting
-    if (this.serversStarting.has(key)) {
+    const existingStartup = this.serversStarting.get(key);
+    if (existingStartup) {
       logger.debug('[DEBUG getServer] Waiting for server startup in progress\n');
-      const startPromise = this.serversStarting.get(key);
-      if (!startPromise) {
-        throw new Error('Server start promise exists in map but is undefined');
-      }
-      return await startPromise;
+      return existingStartup.ready;
     }
 
     // Start new server with concurrency protection
     logger.debug('[DEBUG getServer] Starting new server instance\n');
-    const startPromise = this.startServer(serverConfig);
-    this.serversStarting.set(key, startPromise);
-
-    try {
-      const serverState = await startPromise;
-      if (this.disposed) {
-        await this.stopServer(serverState);
-        throw new Error('LSP server startup was cancelled because cclsp is shutting down');
-      }
-      this.servers.set(key, serverState);
-      this.serversStarting.delete(key);
-      logger.debug('[DEBUG getServer] Server started and cached\n');
-      return serverState;
-    } catch (error) {
-      this.serversStarting.delete(key);
-      throw error;
-    }
+    const spawnedServer = this.startServer(serverConfig);
+    const ready = spawnedServer.ready
+      .then(async (serverState) => {
+        if (this.disposed) {
+          await this.stopServer(serverState);
+          throw new Error('LSP server startup was cancelled because cclsp is shutting down');
+        }
+        this.servers.set(key, serverState);
+        logger.debug('[DEBUG getServer] Server started and cached\n');
+        return serverState;
+      })
+      .finally(() => {
+        this.serversStarting.delete(key);
+      });
+    this.serversStarting.set(key, { state: spawnedServer.state, ready });
+    return ready;
   }
 
   /**
@@ -102,16 +103,15 @@ export class ServerManager {
 
     this.disposed = true;
     this.disposePromise = (async () => {
-      const startingResults = await Promise.allSettled(this.serversStarting.values());
-      const serversToStop = new Set(this.servers.values());
-      for (const result of startingResults) {
-        if (result.status === 'fulfilled') {
-          serversToStop.add(result.value);
-        }
-      }
+      const startingServers = [...this.serversStarting.values()];
+      const serversToStop = new Set([
+        ...this.servers.values(),
+        ...startingServers.map(({ state }) => state),
+      ]);
       await Promise.allSettled(
         [...serversToStop].map((serverState) => this.stopServer(serverState))
       );
+      await Promise.allSettled(startingServers.map(({ ready }) => ready));
       this.servers.clear();
       this.serversStarting.clear();
     })();
@@ -123,7 +123,7 @@ export class ServerManager {
     return serverConfig.command.some((cmd) => cmd.includes('pylsp'));
   }
 
-  private async startServer(serverConfig: LSPServerConfig): Promise<ServerState> {
+  private startServer(serverConfig: LSPServerConfig): ServerStartup {
     const [command, ...args] = serverConfig.command;
     if (!command) {
       throw new Error('No command specified in server config');
@@ -293,46 +293,50 @@ export class ServerManager {
       };
     }
 
-    try {
-      // Allow adapter to customize initialization parameters
-      const finalParams = adapter?.customizeInitializeParams
-        ? adapter.customizeInitializeParams(initializeParams)
-        : initializeParams;
-
-      await transport.sendRequest('initialize', finalParams);
-
-      // Send the initialized notification after receiving the initialize response
-      transport.sendNotification('initialized', {});
-
-      // Wait for the server to send the initialized notification back with timeout
-      const INITIALIZATION_TIMEOUT = 3000; // 3 seconds
+    const ready = (async (): Promise<ServerState> => {
       try {
-        await Promise.race([
-          initializationPromise,
-          new Promise<void>((_, reject) =>
-            setTimeout(() => reject(new Error('Initialization timeout')), INITIALIZATION_TIMEOUT)
-          ),
-        ]);
-      } catch (error) {
-        // If timeout or initialization fails, mark as initialized anyway
-        logger.debug(
-          `[DEBUG startServer] Initialization timeout or failed for ${serverConfig.command.join(' ')}, proceeding anyway: ${error}\n`
-        );
-        serverState.initialized = true;
-        if (serverState.initializationResolve) {
-          serverState.initializationResolve();
-          serverState.initializationResolve = undefined;
+        // Allow adapter to customize initialization parameters
+        const finalParams = adapter?.customizeInitializeParams
+          ? adapter.customizeInitializeParams(initializeParams)
+          : initializeParams;
+
+        await transport.sendRequest('initialize', finalParams);
+
+        // Send the initialized notification after receiving the initialize response
+        transport.sendNotification('initialized', {});
+
+        // Wait for the server to send the initialized notification back with timeout
+        const INITIALIZATION_TIMEOUT = 3000; // 3 seconds
+        try {
+          await Promise.race([
+            initializationPromise,
+            new Promise<void>((_, reject) =>
+              setTimeout(() => reject(new Error('Initialization timeout')), INITIALIZATION_TIMEOUT)
+            ),
+          ]);
+        } catch (error) {
+          // If timeout or initialization fails, mark as initialized anyway
+          logger.debug(
+            `[DEBUG startServer] Initialization timeout or failed for ${serverConfig.command.join(' ')}, proceeding anyway: ${error}\n`
+          );
+          serverState.initialized = true;
+          if (serverState.initializationResolve) {
+            serverState.initializationResolve();
+            serverState.initializationResolve = undefined;
+          }
         }
+
+        // Set up auto-restart timer if configured
+        this.setupRestartTimer(serverState);
+
+        return serverState;
+      } catch (error) {
+        await this.stopServer(serverState);
+        throw error;
       }
+    })();
 
-      // Set up auto-restart timer if configured
-      this.setupRestartTimer(serverState);
-
-      return serverState;
-    } catch (error) {
-      await this.stopServer(serverState);
-      throw error;
-    }
+    return { state: serverState, ready };
   }
 
   private handleMessage(message: LSPMessage, serverState?: ServerState) {

@@ -68,455 +68,6 @@ var init_logger = __esm(() => {
   };
 });
 
-// node_modules/ignore/index.js
-var require_ignore = __commonJS((exports, module) => {
-  function makeArray(subject) {
-    return Array.isArray(subject) ? subject : [subject];
-  }
-  var UNDEFINED = undefined;
-  var EMPTY = "";
-  var SPACE = " ";
-  var ESCAPE = "\\";
-  var REGEX_TEST_BLANK_LINE = /^\s+$/;
-  var REGEX_INVALID_TRAILING_BACKSLASH = /(?:[^\\]|^)\\$/;
-  var REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION = /^\\!/;
-  var REGEX_REPLACE_LEADING_EXCAPED_HASH = /^\\#/;
-  var REGEX_SPLITALL_CRLF = /\r?\n/g;
-  var REGEX_TEST_INVALID_PATH = /^\.{0,2}\/|^\.{1,2}$/;
-  var REGEX_TEST_TRAILING_SLASH = /\/$/;
-  var SLASH = "/";
-  var TMP_KEY_IGNORE = "node-ignore";
-  if (typeof Symbol !== "undefined") {
-    TMP_KEY_IGNORE = Symbol.for("node-ignore");
-  }
-  var KEY_IGNORE = TMP_KEY_IGNORE;
-  var define = (object, key, value) => {
-    Object.defineProperty(object, key, { value });
-    return value;
-  };
-  var REGEX_REGEXP_RANGE = /([0-z])-([0-z])/g;
-  var RETURN_FALSE = () => false;
-  var sanitizeRange = (range) => range.replace(REGEX_REGEXP_RANGE, (match, from, to) => from.charCodeAt(0) <= to.charCodeAt(0) ? match : EMPTY);
-  var cleanRangeBackSlash = (slashes) => {
-    const { length } = slashes;
-    return slashes.slice(0, length - length % 2);
-  };
-  var REPLACERS = [
-    [
-      /^\uFEFF/,
-      () => EMPTY
-    ],
-    [
-      /((?:\\\\)*?)(\\?\s+)$/,
-      (_, m1, m2) => m1 + (m2.indexOf("\\") === 0 ? SPACE : EMPTY)
-    ],
-    [
-      /(\\+?)\s/g,
-      (_, m1) => {
-        const { length } = m1;
-        return m1.slice(0, length - length % 2) + SPACE;
-      }
-    ],
-    [
-      /[\\$.|*+(){^]/g,
-      (match) => `\\${match}`
-    ],
-    [
-      /(?!\\)\?/g,
-      () => "[^/]"
-    ],
-    [
-      /^\//,
-      () => "^"
-    ],
-    [
-      /\//g,
-      () => "\\/"
-    ],
-    [
-      /^\^*\\\*\\\*\\\//,
-      () => "^(?:.*\\/)?"
-    ],
-    [
-      /^(?=[^^])/,
-      function startingReplacer() {
-        return !/\/(?!$)/.test(this) ? "(?:^|\\/)" : "^";
-      }
-    ],
-    [
-      /\\\/\\\*\\\*(?=\\\/|$)/g,
-      (_, index, str) => index + 6 < str.length ? "(?:\\/[^\\/]+)*" : "\\/.+"
-    ],
-    [
-      /(^|[^\\]+)(\\\*)+(?=.+)/g,
-      (_, p1, p2) => {
-        const unescaped = p2.replace(/\\\*/g, "[^\\/]*");
-        return p1 + unescaped;
-      }
-    ],
-    [
-      /\\\\\\(?=[$.|*+(){^])/g,
-      () => ESCAPE
-    ],
-    [
-      /\\\\/g,
-      () => ESCAPE
-    ],
-    [
-      /(\\)?\[([^\]/]*?)(\\*)($|\])/g,
-      (match, leadEscape, range, endEscape, close) => leadEscape === ESCAPE ? `\\[${range}${cleanRangeBackSlash(endEscape)}${close}` : close === "]" ? endEscape.length % 2 === 0 ? `[${sanitizeRange(range)}${endEscape}]` : "[]" : "[]"
-    ],
-    [
-      /(?:[^*])$/,
-      (match) => /\/$/.test(match) ? `${match}$` : `${match}(?=$|\\/$)`
-    ]
-  ];
-  var REGEX_REPLACE_TRAILING_WILDCARD = /(^|\\\/)?\\\*$/;
-  var MODE_IGNORE = "regex";
-  var MODE_CHECK_IGNORE = "checkRegex";
-  var UNDERSCORE = "_";
-  var TRAILING_WILD_CARD_REPLACERS = {
-    [MODE_IGNORE](_, p1) {
-      const prefix = p1 ? `${p1}[^/]+` : "[^/]*";
-      return `${prefix}(?=$|\\/$)`;
-    },
-    [MODE_CHECK_IGNORE](_, p1) {
-      const prefix = p1 ? `${p1}[^/]*` : "[^/]*";
-      return `${prefix}(?=$|\\/$)`;
-    }
-  };
-  var makeRegexPrefix = (pattern) => REPLACERS.reduce((prev, [matcher, replacer]) => prev.replace(matcher, replacer.bind(pattern)), pattern);
-  var isString = (subject) => typeof subject === "string";
-  var checkPattern = (pattern) => pattern && isString(pattern) && !REGEX_TEST_BLANK_LINE.test(pattern) && !REGEX_INVALID_TRAILING_BACKSLASH.test(pattern) && pattern.indexOf("#") !== 0;
-  var splitPattern = (pattern) => pattern.split(REGEX_SPLITALL_CRLF).filter(Boolean);
-
-  class IgnoreRule {
-    constructor(pattern, mark, body, ignoreCase, negative, prefix) {
-      this.pattern = pattern;
-      this.mark = mark;
-      this.negative = negative;
-      define(this, "body", body);
-      define(this, "ignoreCase", ignoreCase);
-      define(this, "regexPrefix", prefix);
-    }
-    get regex() {
-      const key = UNDERSCORE + MODE_IGNORE;
-      if (this[key]) {
-        return this[key];
-      }
-      return this._make(MODE_IGNORE, key);
-    }
-    get checkRegex() {
-      const key = UNDERSCORE + MODE_CHECK_IGNORE;
-      if (this[key]) {
-        return this[key];
-      }
-      return this._make(MODE_CHECK_IGNORE, key);
-    }
-    _make(mode, key) {
-      const str = this.regexPrefix.replace(REGEX_REPLACE_TRAILING_WILDCARD, TRAILING_WILD_CARD_REPLACERS[mode]);
-      const regex = this.ignoreCase ? new RegExp(str, "i") : new RegExp(str);
-      return define(this, key, regex);
-    }
-  }
-  var createRule = ({
-    pattern,
-    mark
-  }, ignoreCase) => {
-    let negative = false;
-    let body = pattern;
-    if (body.indexOf("!") === 0) {
-      negative = true;
-      body = body.substr(1);
-    }
-    body = body.replace(REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION, "!").replace(REGEX_REPLACE_LEADING_EXCAPED_HASH, "#");
-    const regexPrefix = makeRegexPrefix(body);
-    return new IgnoreRule(pattern, mark, body, ignoreCase, negative, regexPrefix);
-  };
-
-  class RuleManager {
-    constructor(ignoreCase) {
-      this._ignoreCase = ignoreCase;
-      this._rules = [];
-    }
-    _add(pattern) {
-      if (pattern && pattern[KEY_IGNORE]) {
-        this._rules = this._rules.concat(pattern._rules._rules);
-        this._added = true;
-        return;
-      }
-      if (isString(pattern)) {
-        pattern = {
-          pattern
-        };
-      }
-      if (checkPattern(pattern.pattern)) {
-        const rule = createRule(pattern, this._ignoreCase);
-        this._added = true;
-        this._rules.push(rule);
-      }
-    }
-    add(pattern) {
-      this._added = false;
-      makeArray(isString(pattern) ? splitPattern(pattern) : pattern).forEach(this._add, this);
-      return this._added;
-    }
-    test(path, checkUnignored, mode) {
-      let ignored = false;
-      let unignored = false;
-      let matchedRule;
-      this._rules.forEach((rule) => {
-        const { negative } = rule;
-        if (unignored === negative && ignored !== unignored || negative && !ignored && !unignored && !checkUnignored) {
-          return;
-        }
-        const matched = rule[mode].test(path);
-        if (!matched) {
-          return;
-        }
-        ignored = !negative;
-        unignored = negative;
-        matchedRule = negative ? UNDEFINED : rule;
-      });
-      const ret = {
-        ignored,
-        unignored
-      };
-      if (matchedRule) {
-        ret.rule = matchedRule;
-      }
-      return ret;
-    }
-  }
-  var throwError = (message, Ctor) => {
-    throw new Ctor(message);
-  };
-  var checkPath = (path, originalPath, doThrow) => {
-    if (!isString(path)) {
-      return doThrow(`path must be a string, but got \`${originalPath}\``, TypeError);
-    }
-    if (!path) {
-      return doThrow(`path must not be empty`, TypeError);
-    }
-    if (checkPath.isNotRelative(path)) {
-      const r = "`path.relative()`d";
-      return doThrow(`path should be a ${r} string, but got "${originalPath}"`, RangeError);
-    }
-    return true;
-  };
-  var isNotRelative = (path) => REGEX_TEST_INVALID_PATH.test(path);
-  checkPath.isNotRelative = isNotRelative;
-  checkPath.convert = (p) => p;
-
-  class Ignore {
-    constructor({
-      ignorecase = true,
-      ignoreCase = ignorecase,
-      allowRelativePaths = false
-    } = {}) {
-      define(this, KEY_IGNORE, true);
-      this._rules = new RuleManager(ignoreCase);
-      this._strictPathCheck = !allowRelativePaths;
-      this._initCache();
-    }
-    _initCache() {
-      this._ignoreCache = Object.create(null);
-      this._testCache = Object.create(null);
-    }
-    add(pattern) {
-      if (this._rules.add(pattern)) {
-        this._initCache();
-      }
-      return this;
-    }
-    addPattern(pattern) {
-      return this.add(pattern);
-    }
-    _test(originalPath, cache, checkUnignored, slices) {
-      const path = originalPath && checkPath.convert(originalPath);
-      checkPath(path, originalPath, this._strictPathCheck ? throwError : RETURN_FALSE);
-      return this._t(path, cache, checkUnignored, slices);
-    }
-    checkIgnore(path) {
-      if (!REGEX_TEST_TRAILING_SLASH.test(path)) {
-        return this.test(path);
-      }
-      const slices = path.split(SLASH).filter(Boolean);
-      slices.pop();
-      if (slices.length) {
-        const parent = this._t(slices.join(SLASH) + SLASH, this._testCache, true, slices);
-        if (parent.ignored) {
-          return parent;
-        }
-      }
-      return this._rules.test(path, false, MODE_CHECK_IGNORE);
-    }
-    _t(path, cache, checkUnignored, slices) {
-      if (path in cache) {
-        return cache[path];
-      }
-      if (!slices) {
-        slices = path.split(SLASH).filter(Boolean);
-      }
-      slices.pop();
-      if (!slices.length) {
-        return cache[path] = this._rules.test(path, checkUnignored, MODE_IGNORE);
-      }
-      const parent = this._t(slices.join(SLASH) + SLASH, cache, checkUnignored, slices);
-      return cache[path] = parent.ignored ? parent : this._rules.test(path, checkUnignored, MODE_IGNORE);
-    }
-    ignores(path) {
-      return this._test(path, this._ignoreCache, false).ignored;
-    }
-    createFilter() {
-      return (path) => !this.ignores(path);
-    }
-    filter(paths) {
-      return makeArray(paths).filter(this.createFilter());
-    }
-    test(path) {
-      return this._test(path, this._testCache, true);
-    }
-  }
-  var factory = (options) => new Ignore(options);
-  var isPathValid = (path) => checkPath(path && checkPath.convert(path), path, RETURN_FALSE);
-  var setupWindows = () => {
-    const makePosix = (str) => /^\\\\\?\\/.test(str) || /["<>|\u0000-\u001F]+/u.test(str) ? str : str.replace(/\\/g, "/");
-    checkPath.convert = makePosix;
-    const REGEX_TEST_WINDOWS_PATH_ABSOLUTE = /^[a-z]:\//i;
-    checkPath.isNotRelative = (path) => REGEX_TEST_WINDOWS_PATH_ABSOLUTE.test(path) || isNotRelative(path);
-  };
-  if (typeof process !== "undefined" && process.platform === "win32") {
-    setupWindows();
-  }
-  module.exports = factory;
-  factory.default = factory;
-  module.exports.isPathValid = isPathValid;
-  define(module.exports, Symbol.for("setupWindows"), setupWindows);
-});
-
-// src/file-scanner.ts
-import { readFile, readdir, stat } from "node:fs/promises";
-import { constants, access } from "node:fs/promises";
-import { extname, join } from "node:path";
-async function loadGitignore(projectPath) {
-  const ig = import_ignore.default();
-  ig.add(DEFAULT_IGNORE_PATTERNS);
-  const gitignorePath = join(projectPath, ".gitignore");
-  try {
-    await access(gitignorePath, constants.F_OK);
-    const gitignoreContent = await readFile(gitignorePath, "utf-8");
-    ig.add(gitignoreContent);
-  } catch (error) {}
-  return ig;
-}
-async function scanDirectoryForExtensions(dirPath, maxDepth = 3, ignoreFilter, debug = false) {
-  const extensions = new Set;
-  async function scanDirectory(currentPath, currentDepth, relativePath = "") {
-    if (currentDepth > maxDepth)
-      return;
-    try {
-      const entries = await readdir(currentPath);
-      if (debug) {
-        logger.debug(`Scanning directory ${currentPath} (depth: ${currentDepth}), found ${entries.length} entries: ${entries.join(", ")}
-`);
-      }
-      for (const entry of entries) {
-        const fullPath = join(currentPath, entry);
-        const entryRelativePath = relativePath ? join(relativePath, entry) : entry;
-        const normalizedPath = entryRelativePath.replace(/\\/g, "/");
-        if (ignoreFilter?.ignores(normalizedPath)) {
-          if (debug) {
-            logger.debug(`Skipping ignored entry: ${entryRelativePath}
-`);
-          }
-          continue;
-        }
-        try {
-          const fileStat = await stat(fullPath);
-          if (fileStat.isDirectory()) {
-            if (debug) {
-              logger.debug(`Recursing into directory: ${entryRelativePath}
-`);
-            }
-            await scanDirectory(fullPath, currentDepth + 1, entryRelativePath);
-          } else if (fileStat.isFile()) {
-            const ext = extname(entry).toLowerCase().slice(1);
-            if (debug) {
-              logger.debug(`Found file: ${entry}, extension: "${ext}"
-`);
-            }
-            if (ext) {
-              extensions.add(ext);
-              if (debug) {
-                logger.debug(`Added extension: ${ext}
-`);
-              }
-            }
-          }
-        } catch (error) {
-          logger.error(`Error processing ${fullPath}: ${error}
-`);
-        }
-      }
-    } catch (error) {
-      logger.error(`Error reading directory ${currentPath}: ${error}
-`);
-      return;
-    }
-  }
-  await scanDirectory(dirPath, 0);
-  return extensions;
-}
-function getRecommendedLanguageServers(extensions, languageServers) {
-  const recommended = [];
-  for (const server of languageServers) {
-    const hasMatchingExtension = server.extensions.some((ext) => extensions.has(ext));
-    if (hasMatchingExtension) {
-      recommended.push(server.name);
-    }
-  }
-  return recommended;
-}
-async function scanProjectFiles(projectPath, languageServers, maxDepth = 3, debug = false) {
-  const ignoreFilter = await loadGitignore(projectPath);
-  const extensions = await scanDirectoryForExtensions(projectPath, maxDepth, ignoreFilter, debug);
-  const recommendedServers = getRecommendedLanguageServers(extensions, languageServers);
-  return {
-    extensions,
-    recommendedServers
-  };
-}
-var import_ignore, DEFAULT_IGNORE_PATTERNS;
-var init_file_scanner = __esm(() => {
-  init_logger();
-  import_ignore = __toESM(require_ignore(), 1);
-  DEFAULT_IGNORE_PATTERNS = [
-    "node_modules",
-    ".git",
-    ".svn",
-    ".hg",
-    "dist",
-    "build",
-    "out",
-    "target",
-    "bin",
-    "obj",
-    ".next",
-    ".nuxt",
-    "coverage",
-    ".nyc_output",
-    "temp",
-    "cache",
-    ".cache",
-    ".vscode",
-    ".idea",
-    "*.log",
-    ".DS_Store",
-    "Thumbs.db"
-  ];
-});
-
 // node_modules/@inquirer/core/dist/esm/lib/key.js
 var isUpKey = (key) => key.name === "up" || key.name === "k" || key.ctrl && key.name === "p", isDownKey = (key) => key.name === "down" || key.name === "j" || key.ctrl && key.name === "n", isSpaceKey = (key) => key.name === "space", isBackspaceKey = (key) => key.name === "backspace", isNumberKey = (key) => "1234567890".includes(key.name), isEnterKey = (key) => key.name === "enter" || key.name === "return";
 
@@ -1175,15 +726,15 @@ function useKeypress(userHandler) {
   const signal = useRef(userHandler);
   signal.current = userHandler;
   useEffect((rl) => {
-    let ignore2 = false;
+    let ignore = false;
     const handler = withUpdates((_input, event) => {
-      if (ignore2)
+      if (ignore)
         return;
       signal.current(event, rl);
     });
     rl.input.on("keypress", handler);
     return () => {
-      ignore2 = true;
+      ignore = true;
       rl.input.removeListener("keypress", handler);
     };
   }, []);
@@ -12351,8 +11902,8 @@ var require_tmp = __commonJS((exports, module) => {
     do {
       var dir2 = dirs.pop(), deferred = false, files = fs.readdirSync(dir2);
       for (var i = 0, length = files.length;i < length; i++) {
-        var file2 = path.join(dir2, files[i]), stat2 = fs.lstatSync(file2);
-        if (stat2.isDirectory()) {
+        var file2 = path.join(dir2, files[i]), stat = fs.lstatSync(file2);
+        if (stat.isDirectory()) {
           if (!deferred) {
             deferred = true;
             dirs.push(dir2);
@@ -23019,6 +22570,455 @@ var init_esm14 = __esm(() => {
   esm_default12 = inquirer;
 });
 
+// node_modules/ignore/index.js
+var require_ignore = __commonJS((exports, module) => {
+  function makeArray(subject) {
+    return Array.isArray(subject) ? subject : [subject];
+  }
+  var UNDEFINED = undefined;
+  var EMPTY2 = "";
+  var SPACE = " ";
+  var ESCAPE = "\\";
+  var REGEX_TEST_BLANK_LINE = /^\s+$/;
+  var REGEX_INVALID_TRAILING_BACKSLASH = /(?:[^\\]|^)\\$/;
+  var REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION = /^\\!/;
+  var REGEX_REPLACE_LEADING_EXCAPED_HASH = /^\\#/;
+  var REGEX_SPLITALL_CRLF = /\r?\n/g;
+  var REGEX_TEST_INVALID_PATH = /^\.{0,2}\/|^\.{1,2}$/;
+  var REGEX_TEST_TRAILING_SLASH = /\/$/;
+  var SLASH = "/";
+  var TMP_KEY_IGNORE = "node-ignore";
+  if (typeof Symbol !== "undefined") {
+    TMP_KEY_IGNORE = Symbol.for("node-ignore");
+  }
+  var KEY_IGNORE = TMP_KEY_IGNORE;
+  var define = (object, key2, value) => {
+    Object.defineProperty(object, key2, { value });
+    return value;
+  };
+  var REGEX_REGEXP_RANGE = /([0-z])-([0-z])/g;
+  var RETURN_FALSE = () => false;
+  var sanitizeRange = (range) => range.replace(REGEX_REGEXP_RANGE, (match, from2, to) => from2.charCodeAt(0) <= to.charCodeAt(0) ? match : EMPTY2);
+  var cleanRangeBackSlash = (slashes) => {
+    const { length } = slashes;
+    return slashes.slice(0, length - length % 2);
+  };
+  var REPLACERS = [
+    [
+      /^\uFEFF/,
+      () => EMPTY2
+    ],
+    [
+      /((?:\\\\)*?)(\\?\s+)$/,
+      (_2, m1, m2) => m1 + (m2.indexOf("\\") === 0 ? SPACE : EMPTY2)
+    ],
+    [
+      /(\\+?)\s/g,
+      (_2, m1) => {
+        const { length } = m1;
+        return m1.slice(0, length - length % 2) + SPACE;
+      }
+    ],
+    [
+      /[\\$.|*+(){^]/g,
+      (match) => `\\${match}`
+    ],
+    [
+      /(?!\\)\?/g,
+      () => "[^/]"
+    ],
+    [
+      /^\//,
+      () => "^"
+    ],
+    [
+      /\//g,
+      () => "\\/"
+    ],
+    [
+      /^\^*\\\*\\\*\\\//,
+      () => "^(?:.*\\/)?"
+    ],
+    [
+      /^(?=[^^])/,
+      function startingReplacer() {
+        return !/\/(?!$)/.test(this) ? "(?:^|\\/)" : "^";
+      }
+    ],
+    [
+      /\\\/\\\*\\\*(?=\\\/|$)/g,
+      (_2, index, str) => index + 6 < str.length ? "(?:\\/[^\\/]+)*" : "\\/.+"
+    ],
+    [
+      /(^|[^\\]+)(\\\*)+(?=.+)/g,
+      (_2, p1, p2) => {
+        const unescaped = p2.replace(/\\\*/g, "[^\\/]*");
+        return p1 + unescaped;
+      }
+    ],
+    [
+      /\\\\\\(?=[$.|*+(){^])/g,
+      () => ESCAPE
+    ],
+    [
+      /\\\\/g,
+      () => ESCAPE
+    ],
+    [
+      /(\\)?\[([^\]/]*?)(\\*)($|\])/g,
+      (match, leadEscape, range, endEscape, close) => leadEscape === ESCAPE ? `\\[${range}${cleanRangeBackSlash(endEscape)}${close}` : close === "]" ? endEscape.length % 2 === 0 ? `[${sanitizeRange(range)}${endEscape}]` : "[]" : "[]"
+    ],
+    [
+      /(?:[^*])$/,
+      (match) => /\/$/.test(match) ? `${match}$` : `${match}(?=$|\\/$)`
+    ]
+  ];
+  var REGEX_REPLACE_TRAILING_WILDCARD = /(^|\\\/)?\\\*$/;
+  var MODE_IGNORE = "regex";
+  var MODE_CHECK_IGNORE = "checkRegex";
+  var UNDERSCORE = "_";
+  var TRAILING_WILD_CARD_REPLACERS = {
+    [MODE_IGNORE](_2, p1) {
+      const prefix = p1 ? `${p1}[^/]+` : "[^/]*";
+      return `${prefix}(?=$|\\/$)`;
+    },
+    [MODE_CHECK_IGNORE](_2, p1) {
+      const prefix = p1 ? `${p1}[^/]*` : "[^/]*";
+      return `${prefix}(?=$|\\/$)`;
+    }
+  };
+  var makeRegexPrefix = (pattern) => REPLACERS.reduce((prev, [matcher, replacer]) => prev.replace(matcher, replacer.bind(pattern)), pattern);
+  var isString = (subject) => typeof subject === "string";
+  var checkPattern = (pattern) => pattern && isString(pattern) && !REGEX_TEST_BLANK_LINE.test(pattern) && !REGEX_INVALID_TRAILING_BACKSLASH.test(pattern) && pattern.indexOf("#") !== 0;
+  var splitPattern = (pattern) => pattern.split(REGEX_SPLITALL_CRLF).filter(Boolean);
+
+  class IgnoreRule {
+    constructor(pattern, mark, body, ignoreCase, negative, prefix) {
+      this.pattern = pattern;
+      this.mark = mark;
+      this.negative = negative;
+      define(this, "body", body);
+      define(this, "ignoreCase", ignoreCase);
+      define(this, "regexPrefix", prefix);
+    }
+    get regex() {
+      const key2 = UNDERSCORE + MODE_IGNORE;
+      if (this[key2]) {
+        return this[key2];
+      }
+      return this._make(MODE_IGNORE, key2);
+    }
+    get checkRegex() {
+      const key2 = UNDERSCORE + MODE_CHECK_IGNORE;
+      if (this[key2]) {
+        return this[key2];
+      }
+      return this._make(MODE_CHECK_IGNORE, key2);
+    }
+    _make(mode, key2) {
+      const str = this.regexPrefix.replace(REGEX_REPLACE_TRAILING_WILDCARD, TRAILING_WILD_CARD_REPLACERS[mode]);
+      const regex = this.ignoreCase ? new RegExp(str, "i") : new RegExp(str);
+      return define(this, key2, regex);
+    }
+  }
+  var createRule = ({
+    pattern,
+    mark
+  }, ignoreCase) => {
+    let negative = false;
+    let body = pattern;
+    if (body.indexOf("!") === 0) {
+      negative = true;
+      body = body.substr(1);
+    }
+    body = body.replace(REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION, "!").replace(REGEX_REPLACE_LEADING_EXCAPED_HASH, "#");
+    const regexPrefix = makeRegexPrefix(body);
+    return new IgnoreRule(pattern, mark, body, ignoreCase, negative, regexPrefix);
+  };
+
+  class RuleManager {
+    constructor(ignoreCase) {
+      this._ignoreCase = ignoreCase;
+      this._rules = [];
+    }
+    _add(pattern) {
+      if (pattern && pattern[KEY_IGNORE]) {
+        this._rules = this._rules.concat(pattern._rules._rules);
+        this._added = true;
+        return;
+      }
+      if (isString(pattern)) {
+        pattern = {
+          pattern
+        };
+      }
+      if (checkPattern(pattern.pattern)) {
+        const rule = createRule(pattern, this._ignoreCase);
+        this._added = true;
+        this._rules.push(rule);
+      }
+    }
+    add(pattern) {
+      this._added = false;
+      makeArray(isString(pattern) ? splitPattern(pattern) : pattern).forEach(this._add, this);
+      return this._added;
+    }
+    test(path, checkUnignored, mode) {
+      let ignored = false;
+      let unignored = false;
+      let matchedRule;
+      this._rules.forEach((rule) => {
+        const { negative } = rule;
+        if (unignored === negative && ignored !== unignored || negative && !ignored && !unignored && !checkUnignored) {
+          return;
+        }
+        const matched = rule[mode].test(path);
+        if (!matched) {
+          return;
+        }
+        ignored = !negative;
+        unignored = negative;
+        matchedRule = negative ? UNDEFINED : rule;
+      });
+      const ret = {
+        ignored,
+        unignored
+      };
+      if (matchedRule) {
+        ret.rule = matchedRule;
+      }
+      return ret;
+    }
+  }
+  var throwError = (message, Ctor) => {
+    throw new Ctor(message);
+  };
+  var checkPath = (path, originalPath, doThrow) => {
+    if (!isString(path)) {
+      return doThrow(`path must be a string, but got \`${originalPath}\``, TypeError);
+    }
+    if (!path) {
+      return doThrow(`path must not be empty`, TypeError);
+    }
+    if (checkPath.isNotRelative(path)) {
+      const r = "`path.relative()`d";
+      return doThrow(`path should be a ${r} string, but got "${originalPath}"`, RangeError);
+    }
+    return true;
+  };
+  var isNotRelative = (path) => REGEX_TEST_INVALID_PATH.test(path);
+  checkPath.isNotRelative = isNotRelative;
+  checkPath.convert = (p) => p;
+
+  class Ignore {
+    constructor({
+      ignorecase = true,
+      ignoreCase = ignorecase,
+      allowRelativePaths = false
+    } = {}) {
+      define(this, KEY_IGNORE, true);
+      this._rules = new RuleManager(ignoreCase);
+      this._strictPathCheck = !allowRelativePaths;
+      this._initCache();
+    }
+    _initCache() {
+      this._ignoreCache = Object.create(null);
+      this._testCache = Object.create(null);
+    }
+    add(pattern) {
+      if (this._rules.add(pattern)) {
+        this._initCache();
+      }
+      return this;
+    }
+    addPattern(pattern) {
+      return this.add(pattern);
+    }
+    _test(originalPath, cache, checkUnignored, slices) {
+      const path = originalPath && checkPath.convert(originalPath);
+      checkPath(path, originalPath, this._strictPathCheck ? throwError : RETURN_FALSE);
+      return this._t(path, cache, checkUnignored, slices);
+    }
+    checkIgnore(path) {
+      if (!REGEX_TEST_TRAILING_SLASH.test(path)) {
+        return this.test(path);
+      }
+      const slices = path.split(SLASH).filter(Boolean);
+      slices.pop();
+      if (slices.length) {
+        const parent = this._t(slices.join(SLASH) + SLASH, this._testCache, true, slices);
+        if (parent.ignored) {
+          return parent;
+        }
+      }
+      return this._rules.test(path, false, MODE_CHECK_IGNORE);
+    }
+    _t(path, cache, checkUnignored, slices) {
+      if (path in cache) {
+        return cache[path];
+      }
+      if (!slices) {
+        slices = path.split(SLASH).filter(Boolean);
+      }
+      slices.pop();
+      if (!slices.length) {
+        return cache[path] = this._rules.test(path, checkUnignored, MODE_IGNORE);
+      }
+      const parent = this._t(slices.join(SLASH) + SLASH, cache, checkUnignored, slices);
+      return cache[path] = parent.ignored ? parent : this._rules.test(path, checkUnignored, MODE_IGNORE);
+    }
+    ignores(path) {
+      return this._test(path, this._ignoreCache, false).ignored;
+    }
+    createFilter() {
+      return (path) => !this.ignores(path);
+    }
+    filter(paths) {
+      return makeArray(paths).filter(this.createFilter());
+    }
+    test(path) {
+      return this._test(path, this._testCache, true);
+    }
+  }
+  var factory = (options) => new Ignore(options);
+  var isPathValid = (path) => checkPath(path && checkPath.convert(path), path, RETURN_FALSE);
+  var setupWindows = () => {
+    const makePosix = (str) => /^\\\\\?\\/.test(str) || /["<>|\u0000-\u001F]+/u.test(str) ? str : str.replace(/\\/g, "/");
+    checkPath.convert = makePosix;
+    const REGEX_TEST_WINDOWS_PATH_ABSOLUTE = /^[a-z]:\//i;
+    checkPath.isNotRelative = (path) => REGEX_TEST_WINDOWS_PATH_ABSOLUTE.test(path) || isNotRelative(path);
+  };
+  if (typeof process !== "undefined" && process.platform === "win32") {
+    setupWindows();
+  }
+  module.exports = factory;
+  factory.default = factory;
+  module.exports.isPathValid = isPathValid;
+  define(module.exports, Symbol.for("setupWindows"), setupWindows);
+});
+
+// src/file-scanner.ts
+import { readFile, readdir, stat } from "node:fs/promises";
+import { constants, access } from "node:fs/promises";
+import { extname, join as join2 } from "node:path";
+async function loadGitignore(projectPath) {
+  const ig = import_ignore.default();
+  ig.add(DEFAULT_IGNORE_PATTERNS);
+  const gitignorePath = join2(projectPath, ".gitignore");
+  try {
+    await access(gitignorePath, constants.F_OK);
+    const gitignoreContent = await readFile(gitignorePath, "utf-8");
+    ig.add(gitignoreContent);
+  } catch (error) {}
+  return ig;
+}
+async function scanDirectoryForExtensions(dirPath, maxDepth = 3, ignoreFilter, debug = false) {
+  const extensions = new Set;
+  async function scanDirectory(currentPath, currentDepth, relativePath = "") {
+    if (currentDepth > maxDepth)
+      return;
+    try {
+      const entries = await readdir(currentPath);
+      if (debug) {
+        logger.debug(`Scanning directory ${currentPath} (depth: ${currentDepth}), found ${entries.length} entries: ${entries.join(", ")}
+`);
+      }
+      for (const entry of entries) {
+        const fullPath = join2(currentPath, entry);
+        const entryRelativePath = relativePath ? join2(relativePath, entry) : entry;
+        const normalizedPath = entryRelativePath.replace(/\\/g, "/");
+        if (ignoreFilter?.ignores(normalizedPath)) {
+          if (debug) {
+            logger.debug(`Skipping ignored entry: ${entryRelativePath}
+`);
+          }
+          continue;
+        }
+        try {
+          const fileStat = await stat(fullPath);
+          if (fileStat.isDirectory()) {
+            if (debug) {
+              logger.debug(`Recursing into directory: ${entryRelativePath}
+`);
+            }
+            await scanDirectory(fullPath, currentDepth + 1, entryRelativePath);
+          } else if (fileStat.isFile()) {
+            const ext = extname(entry).toLowerCase().slice(1);
+            if (debug) {
+              logger.debug(`Found file: ${entry}, extension: "${ext}"
+`);
+            }
+            if (ext) {
+              extensions.add(ext);
+              if (debug) {
+                logger.debug(`Added extension: ${ext}
+`);
+              }
+            }
+          }
+        } catch (error) {
+          logger.error(`Error processing ${fullPath}: ${error}
+`);
+        }
+      }
+    } catch (error) {
+      logger.error(`Error reading directory ${currentPath}: ${error}
+`);
+      return;
+    }
+  }
+  await scanDirectory(dirPath, 0);
+  return extensions;
+}
+function getRecommendedLanguageServers(extensions, languageServers) {
+  const recommended = [];
+  for (const server of languageServers) {
+    const hasMatchingExtension = server.extensions.some((ext) => extensions.has(ext));
+    if (hasMatchingExtension) {
+      recommended.push(server.name);
+    }
+  }
+  return recommended;
+}
+async function scanProjectFiles(projectPath, languageServers, maxDepth = 3, debug = false) {
+  const ignoreFilter = await loadGitignore(projectPath);
+  const extensions = await scanDirectoryForExtensions(projectPath, maxDepth, ignoreFilter, debug);
+  const recommendedServers = getRecommendedLanguageServers(extensions, languageServers);
+  return {
+    extensions,
+    recommendedServers
+  };
+}
+var import_ignore, DEFAULT_IGNORE_PATTERNS;
+var init_file_scanner = __esm(() => {
+  init_logger();
+  import_ignore = __toESM(require_ignore(), 1);
+  DEFAULT_IGNORE_PATTERNS = [
+    "node_modules",
+    ".git",
+    ".svn",
+    ".hg",
+    "dist",
+    "build",
+    "out",
+    "target",
+    "bin",
+    "obj",
+    ".next",
+    ".nuxt",
+    "coverage",
+    ".nyc_output",
+    "temp",
+    "cache",
+    ".cache",
+    ".vscode",
+    ".idea",
+    "*.log",
+    ".DS_Store",
+    "Thumbs.db"
+  ];
+});
+
 // src/language-servers.ts
 function generateConfig(selectedLanguages) {
   const selectedServers = LANGUAGE_SERVERS.filter((server) => selectedLanguages.includes(server.name));
@@ -28812,10 +28812,9 @@ class StdioServerTransport {
 init_logger();
 
 // src/lsp-client.ts
-init_file_scanner();
 init_logger();
 import { readFileSync as readFileSync4 } from "node:fs";
-import { join as join2, normalize, relative } from "node:path";
+import { join, normalize, relative } from "node:path";
 
 // src/lsp/config.ts
 init_logger();
@@ -29922,34 +29921,29 @@ class ServerManager {
       }
       return server;
     }
-    if (this.serversStarting.has(key)) {
+    const existingStartup = this.serversStarting.get(key);
+    if (existingStartup) {
       logger.debug(`[DEBUG getServer] Waiting for server startup in progress
 `);
-      const startPromise2 = this.serversStarting.get(key);
-      if (!startPromise2) {
-        throw new Error("Server start promise exists in map but is undefined");
-      }
-      return await startPromise2;
+      return existingStartup.ready;
     }
     logger.debug(`[DEBUG getServer] Starting new server instance
 `);
-    const startPromise = this.startServer(serverConfig);
-    this.serversStarting.set(key, startPromise);
-    try {
-      const serverState = await startPromise;
+    const spawnedServer = this.startServer(serverConfig);
+    const ready = spawnedServer.ready.then(async (serverState) => {
       if (this.disposed) {
         await this.stopServer(serverState);
         throw new Error("LSP server startup was cancelled because cclsp is shutting down");
       }
       this.servers.set(key, serverState);
-      this.serversStarting.delete(key);
       logger.debug(`[DEBUG getServer] Server started and cached
 `);
       return serverState;
-    } catch (error) {
+    }).finally(() => {
       this.serversStarting.delete(key);
-      throw error;
-    }
+    });
+    this.serversStarting.set(key, { state: spawnedServer.state, ready });
+    return ready;
   }
   getRunningServers() {
     return this.servers;
@@ -29960,14 +29954,13 @@ class ServerManager {
     }
     this.disposed = true;
     this.disposePromise = (async () => {
-      const startingResults = await Promise.allSettled(this.serversStarting.values());
-      const serversToStop = new Set(this.servers.values());
-      for (const result of startingResults) {
-        if (result.status === "fulfilled") {
-          serversToStop.add(result.value);
-        }
-      }
+      const startingServers = [...this.serversStarting.values()];
+      const serversToStop = new Set([
+        ...this.servers.values(),
+        ...startingServers.map(({ state }) => state)
+      ]);
       await Promise.allSettled([...serversToStop].map((serverState) => this.stopServer(serverState)));
+      await Promise.allSettled(startingServers.map(({ ready }) => ready));
       this.servers.clear();
       this.serversStarting.clear();
     })();
@@ -29976,7 +29969,7 @@ class ServerManager {
   isPylspServer(serverConfig) {
     return serverConfig.command.some((cmd) => cmd.includes("pylsp"));
   }
-  async startServer(serverConfig) {
+  startServer(serverConfig) {
     const [command, ...args] = serverConfig.command;
     if (!command) {
       throw new Error("No command specified in server config");
@@ -30145,31 +30138,34 @@ class ServerManager {
         }
       };
     }
-    try {
-      const finalParams = adapter?.customizeInitializeParams ? adapter.customizeInitializeParams(initializeParams) : initializeParams;
-      await transport.sendRequest("initialize", finalParams);
-      transport.sendNotification("initialized", {});
-      const INITIALIZATION_TIMEOUT = 3000;
+    const ready = (async () => {
       try {
-        await Promise.race([
-          initializationPromise,
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Initialization timeout")), INITIALIZATION_TIMEOUT))
-        ]);
-      } catch (error) {
-        logger.debug(`[DEBUG startServer] Initialization timeout or failed for ${serverConfig.command.join(" ")}, proceeding anyway: ${error}
+        const finalParams = adapter?.customizeInitializeParams ? adapter.customizeInitializeParams(initializeParams) : initializeParams;
+        await transport.sendRequest("initialize", finalParams);
+        transport.sendNotification("initialized", {});
+        const INITIALIZATION_TIMEOUT = 3000;
+        try {
+          await Promise.race([
+            initializationPromise,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Initialization timeout")), INITIALIZATION_TIMEOUT))
+          ]);
+        } catch (error) {
+          logger.debug(`[DEBUG startServer] Initialization timeout or failed for ${serverConfig.command.join(" ")}, proceeding anyway: ${error}
 `);
-        serverState.initialized = true;
-        if (serverState.initializationResolve) {
-          serverState.initializationResolve();
-          serverState.initializationResolve = undefined;
+          serverState.initialized = true;
+          if (serverState.initializationResolve) {
+            serverState.initializationResolve();
+            serverState.initializationResolve = undefined;
+          }
         }
+        this.setupRestartTimer(serverState);
+        return serverState;
+      } catch (error) {
+        await this.stopServer(serverState);
+        throw error;
       }
-      this.setupRestartTimer(serverState);
-      return serverState;
-    } catch (error) {
-      await this.stopServer(serverState);
-      throw error;
-    }
+    })();
+    return { state: serverState, ready };
   }
   handleMessage(message, serverState) {
     if (message.method && serverState) {
@@ -30296,13 +30292,13 @@ class LSPClient {
       return server2 || null;
     }
     const isAbsolutePath = filePath.startsWith("/") || filePath.startsWith("\\") || /^[a-zA-Z]:/.test(filePath);
-    const absoluteFilePath = normalize(isAbsolutePath ? filePath : join2(process.cwd(), filePath));
+    const absoluteFilePath = normalize(isAbsolutePath ? filePath : join(process.cwd(), filePath));
     let bestMatch = null;
     let longestRootLength = -1;
     for (const server2 of matchingServers) {
       const normalizedServerRoot = server2.rootDir ? normalize(server2.rootDir) : ".";
       const isAbsolute = normalizedServerRoot.startsWith("/") || /^[a-zA-Z]:/.test(normalizedServerRoot);
-      const rootDir = normalize(isAbsolute ? normalizedServerRoot : join2(process.cwd(), normalizedServerRoot));
+      const rootDir = normalize(isAbsolute ? normalizedServerRoot : join(process.cwd(), normalizedServerRoot));
       const rel = relative(rootDir, absoluteFilePath);
       if (!rel.startsWith("..")) {
         if (rootDir.length > longestRootLength) {
@@ -30418,16 +30414,30 @@ class LSPClient {
     return hover(serverState, filePath, position);
   }
   async workspaceSymbol(query) {
-    const servers = Array.from(this.serverManager.getRunningServers().values());
-    if (servers.length === 0) {
-      logger.debug(`[workspaceSymbol] No LSP servers running
+    const startupResults = await Promise.allSettled(this.config.servers.map((serverConfig) => this.serverManager.getServer(serverConfig)));
+    const servers = new Set;
+    for (const [index, result] of startupResults.entries()) {
+      if (result.status === "fulfilled") {
+        servers.add(result.value);
+        continue;
+      }
+      const serverConfig = this.config.servers[index];
+      logger.error(`[workspaceSymbol] Failed to start ${serverConfig?.command.join(" ") ?? "configured server"}: ${result.reason}
 `);
-      return [];
     }
-    const serverState = servers[0];
-    if (!serverState)
-      return [];
-    return workspaceSymbol(serverState, query);
+    const serverStates = [...servers];
+    const symbolResults = await Promise.allSettled(serverStates.map((serverState) => workspaceSymbol(serverState, query)));
+    const symbols = [];
+    for (const [index, result] of symbolResults.entries()) {
+      if (result.status === "fulfilled") {
+        symbols.push(...result.value);
+        continue;
+      }
+      const serverState = serverStates[index];
+      logger.error(`[workspaceSymbol] Query failed for ${serverState?.config.command.join(" ") ?? "configured server"}: ${result.reason}
+`);
+    }
+    return symbols;
   }
   async findImplementation(filePath, position) {
     const serverState = await this.getServer(filePath);
@@ -30446,63 +30456,6 @@ class LSPClient {
     const filePath = uriToPath(item.uri);
     const serverState = await this.getServer(filePath);
     return outgoingCalls(serverState, item);
-  }
-  async preloadServers(debug = true) {
-    if (debug) {
-      logger.info(`Scanning configured server directories for supported file types
-`);
-    }
-    const serversToStart = new Set;
-    for (const serverConfig of this.config.servers) {
-      const serverDir = serverConfig.rootDir || process.cwd();
-      if (debug) {
-        logger.info(`Scanning ${serverDir} for extensions: ${serverConfig.extensions.join(", ")}
-`);
-      }
-      try {
-        const ig = await loadGitignore(serverDir);
-        const foundExtensions = await scanDirectoryForExtensions(serverDir, 3, ig, false);
-        const hasMatchingExtensions = serverConfig.extensions.some((ext) => foundExtensions.has(ext));
-        if (hasMatchingExtensions) {
-          serversToStart.add(serverConfig);
-          if (debug) {
-            const matchingExts = serverConfig.extensions.filter((ext) => foundExtensions.has(ext));
-            logger.info(`Found matching extensions in ${serverDir}: ${matchingExts.join(", ")}
-`);
-          }
-        }
-      } catch (error) {
-        if (debug) {
-          logger.error(`Failed to scan ${serverDir}: ${error}
-`);
-        }
-      }
-    }
-    if (debug) {
-      logger.info(`Starting ${serversToStart.size} LSP servers...
-`);
-    }
-    const startPromises = Array.from(serversToStart).map(async (serverConfig) => {
-      try {
-        if (debug) {
-          logger.info(`Preloading LSP server: ${serverConfig.command.join(" ")}
-`);
-        }
-        await this.serverManager.getServer(serverConfig);
-        if (debug) {
-          logger.info(`Successfully preloaded LSP server for extensions: ${serverConfig.extensions.join(", ")}
-`);
-        }
-      } catch (error) {
-        logger.error(`Failed to preload LSP server for ${serverConfig.extensions.join(", ")}: ${error}
-`);
-      }
-    });
-    await Promise.all(startPromises);
-    if (debug) {
-      logger.info(`LSP server preloading completed
-`);
-    }
   }
   dispose() {
     return this.serverManager.dispose();
