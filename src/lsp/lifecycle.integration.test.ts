@@ -85,9 +85,16 @@ function processIds(records: ProcessRecord[]): number[] {
 function isProcessAlive(processId: number): boolean {
   try {
     process.kill(processId, 0);
-    return true;
+    if (process.platform !== 'linux') {
+      return true;
+    }
+
+    const stat = readFileSync(`/proc/${processId}/stat`, 'utf8');
+    const stateIndex = stat.lastIndexOf(')') + 2;
+    return stat[stateIndex] !== 'Z';
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== 'ESRCH' && code !== 'ENOENT';
   }
 }
 
@@ -501,6 +508,28 @@ describe('cclsp lifecycle integration', () => {
         TEST_TIMEOUT_MS
       );
     }
+
+    it(
+      'keeps signal handling active while shutdown is in progress',
+      async () => {
+        const mcp = spawnMcp(await writeConfig('wrapper'));
+        await initializeMcp(mcp);
+        await activateLanguageServer(mcp);
+        const records = readProcessRecords();
+
+        expect(mcp.child.kill('SIGTERM')).toBe(true);
+        await waitFor(
+          () => mcp.stderr().includes('Shutting down cclsp: SIGTERM'),
+          'signal shutdown to start'
+        );
+        expect(mcp.child.kill('SIGTERM')).toBe(true);
+
+        const exit = await waitForChildExit(mcp.child);
+        expect(exit).toEqual({ code: 0, signal: null });
+        await expectProcessesToExit(records);
+      },
+      TEST_TIMEOUT_MS
+    );
 
     it(
       'does not leave cclsp processes alive across repeated cold EOF disconnects',

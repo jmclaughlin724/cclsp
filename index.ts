@@ -103,7 +103,7 @@ process.stdin.once('error', (error) => {
 });
 
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => {
+  process.on(signal, () => {
     void shutdown(signal);
   });
 }

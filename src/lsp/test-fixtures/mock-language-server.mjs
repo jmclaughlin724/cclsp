@@ -22,11 +22,38 @@ if (mode === 'wrapper') {
 
   logProcess({ role: 'wrapper', pid: process.pid, childPid: server.pid });
   server.once('exit', (code) => process.exit(code ?? 0));
+  process.on('SIGTERM', () => {
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill('SIGTERM');
+    }
+  });
 } else {
   const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1_000)'], {
     stdio: 'ignore',
   });
   logProcess({ role: 'server', pid: process.pid, grandchildPid: grandchild.pid });
+
+  let stopping = false;
+  function stopServer() {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+
+    if (grandchild.exitCode !== null || grandchild.signalCode !== null) {
+      process.exit(0);
+    }
+
+    const forceExitTimer = setTimeout(() => grandchild.kill('SIGKILL'), 250);
+    forceExitTimer.unref();
+    grandchild.once('exit', () => {
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    });
+    grandchild.kill('SIGTERM');
+  }
+
+  process.on('SIGTERM', stopServer);
 
   let input = Buffer.alloc(0);
 
@@ -75,7 +102,7 @@ if (mode === 'wrapper') {
     }
 
     if (message.method === 'exit') {
-      process.exit(0);
+      stopServer();
     }
 
     if (message.method === 'textDocument/hover' && message.id !== undefined) {
