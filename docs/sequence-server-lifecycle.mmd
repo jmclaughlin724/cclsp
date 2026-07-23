@@ -62,13 +62,17 @@ sequenceDiagram
     Note over SM: restartInterval timer fires<br/>restartServer(serverState) called
     SM->>SM: stopServer(serverState)
     SM->>PT: terminateProcessTree(process, shutdown, exit)
+    opt Windows
+        PT->>PT: snapshot root and descendant PIDs
+    end
     PT->>TR: sendRequest("shutdown", null)
     TR->>LS: LSP shutdown request
+    PT->>TR: sendNotification("exit", null)
+    TR->>LS: LSP exit notification
     alt Windows
-        PT->>LS: taskkill /t /f while root PID still identifies the tree
+        PT->>PT: wait briefly and refresh the PID snapshot
+        PT->>LS: identity-check and terminate captured survivors via CIM
     else POSIX
-        PT->>TR: sendNotification("exit", null)
-        TR->>LS: LSP exit notification
         PT->>LS: wait, then process-group SIGTERM/SIGKILL
     end
     SM->>SM: getServer(config)
@@ -92,6 +96,7 @@ sequenceDiagram
 
     Note over IT: MCP transport close, stdin end/close/error,<br/>SIGHUP, SIGINT, SIGTERM, or startup error
     IT->>IT: shutdown(reason) returns shared shutdownPromise
+    Note over IT: Repeated signals reuse the same in-flight shutdown
     Note over IT: A 5-second fallback bounds total shutdown time
     IT->>LC: dispose()
     LC->>SM: dispose()

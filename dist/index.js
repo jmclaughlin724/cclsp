@@ -29812,12 +29812,15 @@ class JsonRpcTransport {
 }
 
 // src/lsp/process-tree.ts
+init_logger();
 import { spawn } from "node:child_process";
 var GRACEFUL_REQUEST_TIMEOUT_MS = 750;
 var GRACEFUL_EXIT_TIMEOUT_MS = 250;
 var TERMINATE_TIMEOUT_MS = 750;
 var KILL_TIMEOUT_MS = 250;
 var POLL_INTERVAL_MS = 25;
+var WINDOWS_PROCESS_SNAPSHOT_TIMEOUT_MS = 750;
+var WINDOWS_TERMINATION_TIMEOUT_MS = 750;
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -29845,27 +29848,171 @@ async function waitForProcessTreeExit(childProcess, processId, timeoutMillisecon
   }
   return true;
 }
-async function runWindowsTaskkill(processId, force) {
-  const args = ["/pid", String(processId), "/t"];
-  if (force) {
-    args.push("/f");
+async function terminateWindowsProcesses(processes) {
+  if (processes.length === 0) {
+    return true;
   }
-  await new Promise((resolve) => {
-    const taskkill = spawn("taskkill", args, {
+  const encodedIdentities = Buffer.from(JSON.stringify([...processes].reverse())).toString("base64");
+  const script = `
+$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedIdentities}'))
+$expectedProcesses = @($json | ConvertFrom-Json)
+$succeeded = $true
+foreach ($expected in $expectedProcesses) {
+  $process = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($expected.processId)"
+  if ($null -eq $process) {
+    continue
+  }
+  $creationTime = $process.CreationDate.ToUniversalTime().ToString('o')
+  if ($creationTime -ne $expected.creationTime) {
+    continue
+  }
+  $result = Invoke-CimMethod -InputObject $process -MethodName Terminate -Arguments @{ Reason = 1 }
+  if ($result.ReturnValue -ne 0) {
+    $succeeded = $false
+  }
+}
+if (-not $succeeded) {
+  exit 1
+}
+`;
+  return new Promise((resolve) => {
+    let settled = false;
+    const termination = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
       stdio: "ignore",
       windowsHide: true
     });
-    taskkill.once("error", () => resolve());
-    taskkill.once("exit", () => resolve());
+    const finish = (succeeded) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve(succeeded);
+    };
+    termination.once("error", () => finish(false));
+    termination.once("close", (code) => finish(code === 0));
+    const timeout = setTimeout(() => {
+      termination.kill();
+      finish(false);
+    }, WINDOWS_TERMINATION_TIMEOUT_MS);
   });
+}
+async function terminateWindowsRoot(childProcess) {
+  if (childProcess.exitCode !== null || childProcess.signalCode !== null) {
+    return;
+  }
+  try {
+    childProcess.kill("SIGKILL");
+  } catch (error) {
+    logger.error(`[process-tree] Failed to terminate Windows root process: ${error}
+`);
+  }
+}
+function parseWindowsProcessSnapshot(output) {
+  try {
+    const parsed = JSON.parse(output);
+    const values = Array.isArray(parsed) ? parsed : [parsed];
+    const processes = [];
+    for (const value of values) {
+      if (typeof value !== "object" || value === null) {
+        continue;
+      }
+      const record = value;
+      if (typeof record.processId === "number" && typeof record.parentProcessId === "number" && typeof record.creationTime === "string") {
+        processes.push({
+          processId: record.processId,
+          parentProcessId: record.parentProcessId,
+          creationTime: record.creationTime
+        });
+      }
+    }
+    return processes.length > 0 ? processes : undefined;
+  } catch {
+    return;
+  }
+}
+async function captureWindowsProcesses() {
+  const script = `
+Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate |
+  ForEach-Object {
+    if ($null -ne $_.CreationDate) {
+      [PSCustomObject]@{
+        processId = [uint32]$_.ProcessId
+        parentProcessId = [uint32]$_.ParentProcessId
+        creationTime = $_.CreationDate.ToUniversalTime().ToString('o')
+      }
+    }
+  } |
+  ConvertTo-Json -Compress
+`;
+  return new Promise((resolve) => {
+    let output = "";
+    let settled = false;
+    const snapshot = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true
+    });
+    const finish = (processes) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve(processes);
+    };
+    snapshot.stdout?.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+    snapshot.once("error", () => finish(undefined));
+    snapshot.once("close", (code) => {
+      finish(code === 0 ? parseWindowsProcessSnapshot(output) : undefined);
+    });
+    const timeout = setTimeout(() => {
+      snapshot.kill();
+      finish(undefined);
+    }, WINDOWS_PROCESS_SNAPSHOT_TIMEOUT_MS);
+  });
+}
+function refreshWindowsProcessTree(trackedProcesses, currentProcesses) {
+  const currentById = new Map(currentProcesses.map((process3) => [process3.processId, process3]));
+  const trackedById = new Map(trackedProcesses.map((process3) => [process3.processId, process3]));
+  const childrenByParent = new Map;
+  for (const process3 of currentProcesses) {
+    const children = childrenByParent.get(process3.parentProcessId) ?? [];
+    children.push(process3);
+    childrenByParent.set(process3.parentProcessId, children);
+  }
+  const result = new Map;
+  const pending = [...trackedProcesses];
+  for (const trackedProcess of trackedProcesses) {
+    const currentProcess = currentById.get(trackedProcess.processId);
+    if (currentProcess?.creationTime === trackedProcess.creationTime) {
+      result.set(currentProcess.processId, currentProcess);
+    }
+  }
+  while (pending.length > 0) {
+    const parent = pending.shift();
+    if (!parent) {
+      continue;
+    }
+    const reusedParent = currentById.get(parent.processId);
+    for (const child of childrenByParent.get(parent.processId) ?? []) {
+      if (child.creationTime < parent.creationTime || reusedParent && reusedParent.creationTime !== parent.creationTime && child.creationTime >= reusedParent.creationTime) {
+        continue;
+      }
+      const trackedChild = trackedById.get(child.processId);
+      if (trackedChild && trackedChild.creationTime !== child.creationTime || result.has(child.processId)) {
+        continue;
+      }
+      result.set(child.processId, child);
+      pending.push(child);
+    }
+  }
+  return [...result.values()];
 }
 async function signalProcessTree(childProcess, processId, signal) {
   if (!processId) {
     childProcess.kill(signal);
-    return;
-  }
-  if (process.platform === "win32") {
-    await runWindowsTaskkill(processId, signal === "SIGKILL");
     return;
   }
   try {
@@ -29884,12 +30031,41 @@ async function terminateProcessTree(childProcess, gracefulShutdown, gracefulExit
   try {
     await runGracefulShutdown(gracefulShutdown);
   } catch {}
-  if (processId && process.platform === "win32") {
-    await runWindowsTaskkill(processId, true);
-  } else {
+  const windowsProcessSnapshot = processId && process.platform === "win32" ? await captureWindowsProcesses() : undefined;
+  const rootProcess = windowsProcessSnapshot?.find((windowsProcess) => windowsProcess.processId === processId);
+  const trackedWindowsProcesses = rootProcess && windowsProcessSnapshot ? refreshWindowsProcessTree([rootProcess], windowsProcessSnapshot) : undefined;
+  try {
     gracefulExit();
+  } catch {} finally {
+    childProcess.stdin?.end();
   }
-  childProcess.stdin?.end();
+  if (processId && process.platform === "win32") {
+    await delay(GRACEFUL_EXIT_TIMEOUT_MS);
+    const currentWindowsProcesses = await captureWindowsProcesses();
+    if (trackedWindowsProcesses && currentWindowsProcesses) {
+      let survivingProcesses = refreshWindowsProcessTree(trackedWindowsProcesses, currentWindowsProcesses);
+      for (const _attempt of [1, 2]) {
+        if (await terminateWindowsProcesses(survivingProcesses)) {
+          return;
+        }
+        const retrySnapshot = await captureWindowsProcesses();
+        if (!retrySnapshot) {
+          break;
+        }
+        survivingProcesses = refreshWindowsProcessTree(trackedWindowsProcesses, retrySnapshot);
+      }
+      const error2 = new Error("Identity-checked Windows process-tree termination failed");
+      logger.error(`[process-tree] ${error2.message}
+`);
+      await terminateWindowsRoot(childProcess);
+      throw error2;
+    }
+    const error = new Error("Windows process snapshot unavailable; terminating root only");
+    logger.error(`[process-tree] ${error.message}
+`);
+    await terminateWindowsRoot(childProcess);
+    throw error;
+  }
   if (await waitForProcessTreeExit(childProcess, processId, GRACEFUL_EXIT_TIMEOUT_MS)) {
     return;
   }
@@ -31441,7 +31617,7 @@ process.stdin.once("error", (error) => {
   shutdown("stdin error", 1);
 });
 for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
+  process.on(signal, () => {
     shutdown(signal);
   });
 }

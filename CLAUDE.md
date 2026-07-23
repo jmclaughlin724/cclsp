@@ -89,9 +89,9 @@ The system spawns separate LSP server processes per configuration. Each server:
 - Runs as child process with stdio communication
 - Maintains its own initialization state
 - Handles multiple concurrent requests
-- Receives a bounded LSP `shutdown`; POSIX then receives `exit`, while Windows uses `taskkill /t /f` before the root PID can disappear
+- Receives a bounded LSP `shutdown` followed by `exit`; Windows snapshots descendants first and force-cleans only survivors after a grace window
 
-CCLSP uses one idempotent cleanup path for MCP transport closure, stdin end/close/error, `SIGHUP`, `SIGINT`, and `SIGTERM`. Command wrappers and every descendant language-server process are included in that teardown.
+CCLSP uses one idempotent cleanup path for MCP transport closure, stdin end/close/error, `SIGHUP`, `SIGINT`, and `SIGTERM`. Repeated signals reuse the active shutdown, and command wrappers plus every descendant language-server process are included in that teardown.
 
 Supported language servers (configurable):
 
