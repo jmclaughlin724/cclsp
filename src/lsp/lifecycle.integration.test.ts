@@ -93,7 +93,8 @@ function isProcessAlive(processId: number): boolean {
     const stateIndex = stat.lastIndexOf(')') + 2;
     return stat[stateIndex] !== 'Z';
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== 'ESRCH' && code !== 'ENOENT';
   }
 }
 
