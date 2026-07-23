@@ -51,7 +51,7 @@ graph TB
     LSPClient -->|"spawn + JSON-RPC"| PyServer
     LSPClient -->|"spawn + JSON-RPC"| GoServer
     LSPClient -->|"spawn + JSON-RPC"| OtherServer
-    LSPClient -->|"preload: scan dirs"| FileScanner
+    LSPClient -.->|"optional explicit preload API"| FileScanner
     FileEditor -->|"sync after edit"| LSPClient
     LSPClient --> Types
     LSPClient --> Utils

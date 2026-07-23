@@ -26,7 +26,7 @@
 
 - **S1**: Adapter pattern for non-standard LSP servers is well-designed and extensible
 - **S2**: Atomic file editing with backup/rollback and symlink awareness is production-quality
-- **S3**: Server preloading via file scanning reduces first-request latency
+- **S3**: Lazy server startup avoids repository scans and idle LSP processes while preserving an explicit preload API
 - **S4**: Configurable restart intervals improve long-running stability
 - **S5**: Clean MCP SDK integration with proper lifecycle management
 - **S6**: Gitignore-aware file scanning prevents indexing irrelevant files
@@ -149,7 +149,7 @@ class LSPClient {
   rename(file: string, position: Position, newName: string): Promise<WorkspaceEdit>;
   getDiagnostics(file: string): Promise<Diagnostic[]>;
   syncFileContent(filePath: string): Promise<void>;
-  preloadServers(debug?: boolean): Promise<void>;
+  preloadServers(debug?: boolean): Promise<void>; // Optional explicit warm-up; not called at MCP startup
   restartServers(): Promise<void>;
 }
 ```
@@ -188,7 +188,7 @@ interface ManagedServer {
 }
 ```
 
-Handles spawning, restart intervals, adapter detection, initialization handshake.
+Handles spawning, restart intervals, adapter detection, initialization handshake, graceful LSP shutdown, and complete wrapper/descendant process-tree teardown.
 
 #### DocumentManager
 
@@ -220,7 +220,7 @@ interface LspOperations {
   rename(file: string, position: Position, newName: string): Promise<WorkspaceEdit>;
   getDiagnostics(file: string): Promise<Diagnostic[]>;
   syncFileContent(filePath: string): Promise<void>;
-  preloadServers(debug?: boolean): Promise<void>;
+  preloadServers(debug?: boolean): Promise<void>; // Optional explicit warm-up; not called at MCP startup
 }
 ```
 
