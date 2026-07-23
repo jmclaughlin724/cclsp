@@ -97,6 +97,10 @@ if (mode === 'wrapper') {
     }
 
     if (message.method === 'shutdown' && message.id !== undefined) {
+      if (mode === 'hang-shutdown') {
+        return;
+      }
+
       send({ jsonrpc: '2.0', id: message.id, result: null });
       return;
     }

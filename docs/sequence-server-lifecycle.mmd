@@ -97,6 +97,7 @@ sequenceDiagram
     Note over IT: MCP transport close, stdin end/close/error,<br/>SIGHUP, SIGINT, SIGTERM, or startup error
     IT->>IT: shutdown(reason) returns shared shutdownPromise
     Note over IT: Repeated signals reuse the same in-flight shutdown
+    Note over IT: Signal handlers are removed after shutdown settles
     Note over IT: A 5-second fallback bounds total shutdown time
     IT->>LC: dispose()
     LC->>SM: dispose()

@@ -290,7 +290,16 @@ export async function terminateProcessTree(
   gracefulShutdown: () => Promise<void>,
   gracefulExit: () => void
 ): Promise<void> {
+  if (
+    process.platform === 'win32' &&
+    (childProcess.exitCode !== null || childProcess.signalCode !== null)
+  ) {
+    return;
+  }
+
   const processId = childProcess.pid;
+  const windowsProcessSnapshot =
+    processId && process.platform === 'win32' ? await captureWindowsProcesses() : undefined;
 
   try {
     await runGracefulShutdown(gracefulShutdown);
@@ -298,8 +307,6 @@ export async function terminateProcessTree(
     // A server that does not implement LSP shutdown still needs forced cleanup.
   }
 
-  const windowsProcessSnapshot =
-    processId && process.platform === 'win32' ? await captureWindowsProcesses() : undefined;
   const rootProcess = windowsProcessSnapshot?.find(
     (windowsProcess) => windowsProcess.processId === processId
   );
@@ -318,15 +325,25 @@ export async function terminateProcessTree(
 
   if (processId && process.platform === 'win32') {
     await delay(GRACEFUL_EXIT_TIMEOUT_MS);
+    if (
+      !trackedWindowsProcesses &&
+      (childProcess.exitCode !== null || childProcess.signalCode !== null)
+    ) {
+      return;
+    }
+
     const currentWindowsProcesses = await captureWindowsProcesses();
     if (trackedWindowsProcesses && currentWindowsProcesses) {
       let survivingProcesses = refreshWindowsProcessTree(
         trackedWindowsProcesses,
         currentWindowsProcesses
       );
-      for (const _attempt of [1, 2]) {
+      for (const isFinalAttempt of [false, true]) {
         if (await terminateWindowsProcesses(survivingProcesses)) {
           return;
+        }
+        if (isFinalAttempt) {
+          break;
         }
 
         const retrySnapshot = await captureWindowsProcesses();

@@ -30027,11 +30027,14 @@ async function runGracefulShutdown(shutdown) {
   await Promise.race([shutdown(), delay(GRACEFUL_REQUEST_TIMEOUT_MS)]);
 }
 async function terminateProcessTree(childProcess, gracefulShutdown, gracefulExit) {
+  if (process.platform === "win32" && (childProcess.exitCode !== null || childProcess.signalCode !== null)) {
+    return;
+  }
   const processId = childProcess.pid;
+  const windowsProcessSnapshot = processId && process.platform === "win32" ? await captureWindowsProcesses() : undefined;
   try {
     await runGracefulShutdown(gracefulShutdown);
   } catch {}
-  const windowsProcessSnapshot = processId && process.platform === "win32" ? await captureWindowsProcesses() : undefined;
   const rootProcess = windowsProcessSnapshot?.find((windowsProcess) => windowsProcess.processId === processId);
   const trackedWindowsProcesses = rootProcess && windowsProcessSnapshot ? refreshWindowsProcessTree([rootProcess], windowsProcessSnapshot) : undefined;
   try {
@@ -30041,12 +30044,18 @@ async function terminateProcessTree(childProcess, gracefulShutdown, gracefulExit
   }
   if (processId && process.platform === "win32") {
     await delay(GRACEFUL_EXIT_TIMEOUT_MS);
+    if (!trackedWindowsProcesses && (childProcess.exitCode !== null || childProcess.signalCode !== null)) {
+      return;
+    }
     const currentWindowsProcesses = await captureWindowsProcesses();
     if (trackedWindowsProcesses && currentWindowsProcesses) {
       let survivingProcesses = refreshWindowsProcessTree(trackedWindowsProcesses, currentWindowsProcesses);
-      for (const _attempt of [1, 2]) {
+      for (const isFinalAttempt of [false, true]) {
         if (await terminateWindowsProcesses(survivingProcesses)) {
           return;
+        }
+        if (isFinalAttempt) {
+          break;
         }
         const retrySnapshot = await captureWindowsProcesses();
         if (!retrySnapshot) {
@@ -31579,6 +31588,8 @@ var allTools = [
 ];
 registerTools(server, allTools, lspClient);
 var FORCE_EXIT_TIMEOUT_MS = 5000;
+var SHUTDOWN_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
+var signalHandlers = new Map;
 var shutdownPromise;
 function shutdown(reason, exitCode = 0, closeServer = true) {
   if (shutdownPromise) {
@@ -31599,7 +31610,13 @@ function shutdown(reason, exitCode = 0, closeServer = true) {
     if (closeServer) {
       await server.close();
     }
-  })().finally(() => clearTimeout(forceExitTimer));
+  })().finally(() => {
+    clearTimeout(forceExitTimer);
+    for (const [signal, handler] of signalHandlers) {
+      process.off(signal, handler);
+    }
+    signalHandlers.clear();
+  });
   return shutdownPromise;
 }
 server.onclose = () => {
@@ -31616,10 +31633,12 @@ process.stdin.once("error", (error) => {
 `);
   shutdown("stdin error", 1);
 });
-for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) {
-  process.on(signal, () => {
+for (const signal of SHUTDOWN_SIGNALS) {
+  const handler = () => {
     shutdown(signal);
-  });
+  };
+  signalHandlers.set(signal, handler);
+  process.on(signal, handler);
 }
 async function main2() {
   const transport = new StdioServerTransport;
