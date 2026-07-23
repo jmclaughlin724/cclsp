@@ -58,6 +58,8 @@ const allTools = [
 registerTools(server, allTools, lspClient);
 
 const FORCE_EXIT_TIMEOUT_MS = 5000;
+const SHUTDOWN_SIGNALS = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const;
+const signalHandlers = new Map<NodeJS.Signals, () => void>();
 let shutdownPromise: Promise<void> | undefined;
 
 function shutdown(reason: string, exitCode = 0, closeServer = true): Promise<void> {
@@ -80,7 +82,13 @@ function shutdown(reason: string, exitCode = 0, closeServer = true): Promise<voi
     if (closeServer) {
       await server.close();
     }
-  })().finally(() => clearTimeout(forceExitTimer));
+  })().finally(() => {
+    clearTimeout(forceExitTimer);
+    for (const [signal, handler] of signalHandlers) {
+      process.off(signal, handler);
+    }
+    signalHandlers.clear();
+  });
 
   return shutdownPromise;
 }
@@ -102,10 +110,12 @@ process.stdin.once('error', (error) => {
   void shutdown('stdin error', 1);
 });
 
-for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) {
-  process.on(signal, () => {
+for (const signal of SHUTDOWN_SIGNALS) {
+  const handler = () => {
     void shutdown(signal);
-  });
+  };
+  signalHandlers.set(signal, handler);
+  process.on(signal, handler);
 }
 
 async function main() {

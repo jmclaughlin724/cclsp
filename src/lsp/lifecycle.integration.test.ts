@@ -107,7 +107,7 @@ async function expectProcessesToExit(records: ProcessRecord[]): Promise<void> {
 }
 
 async function writeConfig(
-  mode: 'server' | 'wrapper' | 'fail-initialize' | 'hang-initialize',
+  mode: 'server' | 'wrapper' | 'fail-initialize' | 'hang-initialize' | 'hang-shutdown',
   restartInterval?: number
 ): Promise<string> {
   const configPath = join(testDirectory, `cclsp-${mode}.json`);
@@ -130,6 +130,26 @@ async function writeConfig(
     })
   );
   return configPath;
+}
+
+async function writeSignalHoldOpenEntry(): Promise<string> {
+  const holdOpenEntryPath = join(testDirectory, 'signal-hold-open.mjs');
+  await writeFile(
+    holdOpenEntryPath,
+    `import { pathToFileURL } from 'node:url';
+
+await import(pathToFileURL(${JSON.stringify(entryPath)}).href);
+
+let removalReported = false;
+setInterval(() => {
+  if (!removalReported && process.listenerCount('SIGTERM') === 0) {
+    removalReported = true;
+    process.stderr.write('CCLSP signal handlers removed\\n');
+  }
+}, 25);
+`
+  );
+  return holdOpenEntryPath;
 }
 
 function waitForChildExit(
@@ -189,13 +209,16 @@ async function cleanupTrackedProcesses(): Promise<ProcessRecord[]> {
   return records;
 }
 
-function spawnMcp(configPath: string): {
+function spawnMcp(
+  configPath: string,
+  mcpEntryPath = entryPath
+): {
   child: ChildProcess;
   request: (method: string, params: unknown) => Promise<RpcResponse>;
   notify: (method: string, params: unknown) => void;
   stderr: () => string;
 } {
-  const child = spawn(mcpRuntime, [entryPath], {
+  const child = spawn(mcpRuntime, [mcpEntryPath], {
     cwd: testDirectory,
     env: {
       ...process.env,
@@ -512,7 +535,7 @@ describe('cclsp lifecycle integration', () => {
     it(
       'keeps signal handling active while shutdown is in progress',
       async () => {
-        const mcp = spawnMcp(await writeConfig('wrapper'));
+        const mcp = spawnMcp(await writeConfig('hang-shutdown'));
         await initializeMcp(mcp);
         await activateLanguageServer(mcp);
         const records = readProcessRecords();
@@ -527,6 +550,27 @@ describe('cclsp lifecycle integration', () => {
         const exit = await waitForChildExit(mcp.child);
         expect(exit).toEqual({ code: 0, signal: null });
         await expectProcessesToExit(records);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'restores default signal handling after shutdown settles',
+      async () => {
+        const configPath = join(testDirectory, 'empty-config.json');
+        await writeFile(configPath, JSON.stringify({ servers: [] }));
+        const mcp = spawnMcp(configPath, await writeSignalHoldOpenEntry());
+        await initializeMcp(mcp);
+
+        expect(mcp.child.kill('SIGTERM')).toBe(true);
+        await waitFor(
+          () => mcp.stderr().includes('CCLSP signal handlers removed'),
+          'signal handlers to be removed after shutdown'
+        );
+        expect(mcp.child.kill('SIGTERM')).toBe(true);
+
+        const exit = await waitForChildExit(mcp.child);
+        expect(exit).toEqual({ code: null, signal: 'SIGTERM' });
       },
       TEST_TIMEOUT_MS
     );
