@@ -34,6 +34,8 @@ import type {
 import type { SymbolKind } from './lsp/types.js';
 import { uriToPath } from './utils.js';
 
+const WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS = 5_000;
+
 export class LSPClient {
   private config: Config;
   private serverManager = new ServerManager();
@@ -273,26 +275,31 @@ export class LSPClient {
   }
 
   async workspaceSymbol(query: string): Promise<SymbolInformation[]> {
-    const startupResults = await Promise.allSettled(
-      this.config.servers.map((serverConfig) => this.serverManager.getServer(serverConfig))
-    );
-    const servers = new Set<ServerState>();
-
-    for (const [index, result] of startupResults.entries()) {
-      if (result.status === 'fulfilled') {
-        servers.add(result.value);
-        continue;
-      }
-
-      const serverConfig = this.config.servers[index];
-      logger.error(
-        `[workspaceSymbol] Failed to start ${serverConfig?.command.join(' ') ?? 'configured server'}: ${result.reason}\n`
-      );
-    }
-
-    const serverStates = [...servers];
     const symbolResults = await Promise.allSettled(
-      serverStates.map((serverState) => opsWorkspaceSymbol(serverState, query))
+      this.config.servers.map(async (serverConfig) => {
+        let startupTimeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const serverState = await Promise.race([
+            this.serverManager.getServer(serverConfig),
+            new Promise<never>((_, reject) => {
+              startupTimeout = setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      `LSP server startup timed out after ${WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS}ms`
+                    )
+                  ),
+                WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS
+              );
+            }),
+          ]);
+          return await opsWorkspaceSymbol(serverState, query);
+        } finally {
+          if (startupTimeout) {
+            clearTimeout(startupTimeout);
+          }
+        }
+      })
     );
     const symbols: SymbolInformation[] = [];
 
@@ -302,9 +309,9 @@ export class LSPClient {
         continue;
       }
 
-      const serverState = serverStates[index];
+      const serverConfig = this.config.servers[index];
       logger.error(
-        `[workspaceSymbol] Query failed for ${serverState?.config.command.join(' ') ?? 'configured server'}: ${result.reason}\n`
+        `[workspaceSymbol] Failed for ${serverConfig?.command.join(' ') ?? 'configured server'}: ${result.reason}\n`
       );
     }
 

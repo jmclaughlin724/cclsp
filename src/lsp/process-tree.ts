@@ -94,7 +94,8 @@ async function runGracefulShutdown(shutdown: () => Promise<void>): Promise<void>
  */
 export async function terminateProcessTree(
   childProcess: ChildProcess,
-  gracefulShutdown: () => Promise<void>
+  gracefulShutdown: () => Promise<void>,
+  gracefulExit: () => void
 ): Promise<void> {
   const processId = childProcess.pid;
 
@@ -102,13 +103,16 @@ export async function terminateProcessTree(
     await runGracefulShutdown(gracefulShutdown);
   } catch {
     // A server that does not implement LSP shutdown still needs forced cleanup.
-  } finally {
-    childProcess.stdin?.end();
   }
 
   if (processId && process.platform === 'win32') {
-    await runWindowsTaskkill(processId, false);
+    // taskkill /t needs the root PID to enumerate descendants, so run it
+    // before the LSP exit notification allows the root process to disappear.
+    await runWindowsTaskkill(processId, true);
+  } else {
+    gracefulExit();
   }
+  childProcess.stdin?.end();
 
   if (await waitForProcessTreeExit(childProcess, processId, GRACEFUL_EXIT_TIMEOUT_MS)) {
     return;

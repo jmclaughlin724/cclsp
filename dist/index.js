@@ -29879,16 +29879,17 @@ async function signalProcessTree(childProcess, processId, signal) {
 async function runGracefulShutdown(shutdown) {
   await Promise.race([shutdown(), delay(GRACEFUL_REQUEST_TIMEOUT_MS)]);
 }
-async function terminateProcessTree(childProcess, gracefulShutdown) {
+async function terminateProcessTree(childProcess, gracefulShutdown, gracefulExit) {
   const processId = childProcess.pid;
   try {
     await runGracefulShutdown(gracefulShutdown);
-  } catch {} finally {
-    childProcess.stdin?.end();
-  }
+  } catch {}
   if (processId && process.platform === "win32") {
-    await runWindowsTaskkill(processId, false);
+    await runWindowsTaskkill(processId, true);
+  } else {
+    gracefulExit();
   }
+  childProcess.stdin?.end();
   if (await waitForProcessTreeExit(childProcess, processId, GRACEFUL_EXIT_TIMEOUT_MS)) {
     return;
   }
@@ -30253,8 +30254,7 @@ class ServerManager {
           logger.debug(`[stopServer] LSP shutdown request failed for ${serverState.config.command.join(" ")}: ${error}
 `);
         }
-        serverState.transport.sendNotification("exit", null);
-      });
+      }, () => serverState.transport.sendNotification("exit", null));
       serverState.transport.rejectAllPending("LSP server stopped");
     })();
     this.serversStopping.set(serverState, stopPromise);
@@ -30263,6 +30263,8 @@ class ServerManager {
 }
 
 // src/lsp-client.ts
+var WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS = 5000;
+
 class LSPClient {
   config;
   serverManager = new ServerManager;
@@ -30414,27 +30416,30 @@ class LSPClient {
     return hover(serverState, filePath, position);
   }
   async workspaceSymbol(query) {
-    const startupResults = await Promise.allSettled(this.config.servers.map((serverConfig) => this.serverManager.getServer(serverConfig)));
-    const servers = new Set;
-    for (const [index, result] of startupResults.entries()) {
-      if (result.status === "fulfilled") {
-        servers.add(result.value);
-        continue;
+    const symbolResults = await Promise.allSettled(this.config.servers.map(async (serverConfig) => {
+      let startupTimeout;
+      try {
+        const serverState = await Promise.race([
+          this.serverManager.getServer(serverConfig),
+          new Promise((_, reject) => {
+            startupTimeout = setTimeout(() => reject(new Error(`LSP server startup timed out after ${WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS}ms`)), WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS);
+          })
+        ]);
+        return await workspaceSymbol(serverState, query);
+      } finally {
+        if (startupTimeout) {
+          clearTimeout(startupTimeout);
+        }
       }
-      const serverConfig = this.config.servers[index];
-      logger.error(`[workspaceSymbol] Failed to start ${serverConfig?.command.join(" ") ?? "configured server"}: ${result.reason}
-`);
-    }
-    const serverStates = [...servers];
-    const symbolResults = await Promise.allSettled(serverStates.map((serverState) => workspaceSymbol(serverState, query)));
+    }));
     const symbols = [];
     for (const [index, result] of symbolResults.entries()) {
       if (result.status === "fulfilled") {
         symbols.push(...result.value);
         continue;
       }
-      const serverState = serverStates[index];
-      logger.error(`[workspaceSymbol] Query failed for ${serverState?.config.command.join(" ") ?? "configured server"}: ${result.reason}
+      const serverConfig = this.config.servers[index];
+      logger.error(`[workspaceSymbol] Failed for ${serverConfig?.command.join(" ") ?? "configured server"}: ${result.reason}
 `);
     }
     return symbols;

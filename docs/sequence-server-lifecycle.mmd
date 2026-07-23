@@ -18,7 +18,7 @@ sequenceDiagram
     Note over IT,LS: Startup does not scan the repository<br/>or preload configured language servers
 
     Note over IT,LS: === LAZY START (FIRST TOOL REQUEST THAT NEEDS LSP) ===
-    Note over LC,LS: Path-based tools start one matching server.<br/>workspace/symbol starts every configured server on demand<br/>and aggregates successful responses.
+    Note over LC,LS: Path-based tools start one matching server.<br/>workspace/symbol starts configured servers independently on demand,<br/>bounds each startup at 5 seconds, and aggregates successful responses.
 
     IT->>LC: findDefinition("file.ts", position)
     LC->>SM: getServer(serverConfig)
@@ -61,12 +61,16 @@ sequenceDiagram
 
     Note over SM: restartInterval timer fires<br/>restartServer(serverState) called
     SM->>SM: stopServer(serverState)
-    SM->>TR: sendRequest("shutdown", null)
+    SM->>PT: terminateProcessTree(process, shutdown, exit)
+    PT->>TR: sendRequest("shutdown", null)
     TR->>LS: LSP shutdown request
-    SM->>TR: sendNotification("exit", null)
-    TR->>LS: LSP exit notification
-    SM->>PT: terminateProcessTree(process, gracefulShutdown)
-    PT->>LS: wait, then process-group SIGTERM/SIGKILL<br/>or taskkill /t on Windows
+    alt Windows
+        PT->>LS: taskkill /t /f while root PID still identifies the tree
+    else POSIX
+        PT->>TR: sendNotification("exit", null)
+        TR->>LS: LSP exit notification
+        PT->>LS: wait, then process-group SIGTERM/SIGKILL
+    end
     SM->>SM: getServer(config)
     SM->>LS: spawn and initialize replacement
     Note over SM: New ServerState replaces old in servers Map

@@ -89,7 +89,7 @@ The system spawns separate LSP server processes per configuration. Each server:
 - Runs as child process with stdio communication
 - Maintains its own initialization state
 - Handles multiple concurrent requests
-- Receives the LSP `shutdown`/`exit` sequence before bounded process-tree termination
+- Receives a bounded LSP `shutdown`; POSIX then receives `exit`, while Windows uses `taskkill /t /f` before the root PID can disappear
 
 CCLSP uses one idempotent cleanup path for MCP transport closure, stdin end/close/error, `SIGHUP`, `SIGINT`, and `SIGTERM`. Command wrappers and every descendant language-server process are included in that teardown.
 
@@ -165,7 +165,7 @@ The implementation handles LSP protocol specifics:
 - JSON-RPC 2.0 message format
 - Request/response correlation via ID tracking
 - Server initialization handshake
-- Lazy server startup: path-based tools start one matching server, while workspace-symbol requests start configured servers on demand
+- Lazy server startup: path-based tools start one matching server, while workspace-symbol requests start configured servers independently with a five-second per-server startup deadline and aggregate successful responses
 - Complete process-tree cleanup on MCP disconnect, stdin closure, or process signals
 - Automatic server restart based on configured intervals
 - Manual server restart via MCP tool

@@ -450,17 +450,19 @@ export class ServerManager {
       }
 
       this.servers.delete(JSON.stringify(serverState.config));
-      await terminateProcessTree(serverState.process, async () => {
-        try {
-          await serverState.transport.sendRequest('shutdown', null, 500);
-        } catch (error) {
-          logger.debug(
-            `[stopServer] LSP shutdown request failed for ${serverState.config.command.join(' ')}: ${error}\n`
-          );
-        }
-
-        serverState.transport.sendNotification('exit', null);
-      });
+      await terminateProcessTree(
+        serverState.process,
+        async () => {
+          try {
+            await serverState.transport.sendRequest('shutdown', null, 500);
+          } catch (error) {
+            logger.debug(
+              `[stopServer] LSP shutdown request failed for ${serverState.config.command.join(' ')}: ${error}\n`
+            );
+          }
+        },
+        () => serverState.transport.sendNotification('exit', null)
+      );
       serverState.transport.rejectAllPending('LSP server stopped');
     })();
 

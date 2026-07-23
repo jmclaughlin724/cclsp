@@ -1197,6 +1197,61 @@ describe('LSPClient', () => {
       expect(getServerSpy).toHaveBeenCalledTimes(2);
       getServerSpy.mockRestore();
     });
+
+    it('should return healthy symbols when another configured server never finishes starting', async () => {
+      const multiServerConfigPath = join(TEST_DIR, 'workspace-timeout-config.json');
+      await writeFile(
+        multiServerConfigPath,
+        JSON.stringify({
+          servers: [
+            {
+              extensions: ['ts'],
+              command: ['typescript-language-server', '--stdio'],
+              rootDir: TEST_DIR,
+            },
+            {
+              extensions: ['py'],
+              command: ['pylsp'],
+              rootDir: TEST_DIR,
+            },
+          ],
+        })
+      );
+      const client = new LSPClient(multiServerConfigPath);
+      const healthySymbol = {
+        name: 'healthySymbol',
+        kind: 12,
+        location: {
+          uri: pathToUri(join(tmpdir(), 'healthy.py')),
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 13 },
+          },
+        },
+      };
+      const healthyTransport = createMockTransport({
+        sendRequest: jest.fn().mockResolvedValue([healthySymbol]),
+      });
+      const getServerSpy = spyOn((client as any).serverManager, 'getServer')
+        .mockReturnValueOnce(new Promise<never>(() => {}))
+        .mockResolvedValueOnce({
+          initializationPromise: Promise.resolve(),
+          transport: healthyTransport,
+          adapter: undefined,
+        });
+
+      const resultPromise = client.workspaceSymbol('healthy');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(healthyTransport.sendRequest).toHaveBeenCalledWith(
+        'workspace/symbol',
+        { query: 'healthy' },
+        30000
+      );
+      expect(await resultPromise).toEqual([healthySymbol]);
+      expect(getServerSpy).toHaveBeenCalledTimes(2);
+      getServerSpy.mockRestore();
+    }, 7_000);
   });
 
   describe('findImplementation', () => {

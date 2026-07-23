@@ -145,6 +145,43 @@ function waitForChildExit(
   });
 }
 
+function forceKillProcess(processId: number): void {
+  if (!isProcessAlive(processId)) {
+    return;
+  }
+
+  try {
+    process.kill(processId, 'SIGKILL');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+      throw error;
+    }
+  }
+}
+
+async function cleanupTrackedProcesses(): Promise<ProcessRecord[]> {
+  const recordsBeforeShutdown = readProcessRecords();
+
+  for (const child of trackedChildren) {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+    }
+  }
+  for (const processId of processIds(recordsBeforeShutdown).reverse()) {
+    forceKillProcess(processId);
+  }
+
+  await Promise.all(trackedChildren.map((child) => waitForChildExit(child)));
+  await delay(POLL_INTERVAL_MS);
+
+  const records = [...recordsBeforeShutdown, ...readProcessRecords()];
+  for (const processId of processIds(records).reverse()) {
+    forceKillProcess(processId);
+  }
+  await expectProcessesToExit(records);
+  return records;
+}
+
 function spawnMcp(configPath: string): {
   child: ChildProcess;
   request: (method: string, params: unknown) => Promise<RpcResponse>;
@@ -196,7 +233,8 @@ function spawnMcp(configPath: string): {
       send({ id, method, params });
       await waitFor(
         () => responses.has(id) || child.exitCode !== null || child.signalCode !== null,
-        `MCP response ${id}`
+        `MCP response ${id}`,
+        TEST_TIMEOUT_MS
       );
       const response = responses.get(id);
       if (!response) {
@@ -248,28 +286,16 @@ describe('cclsp lifecycle integration', () => {
   });
 
   afterEach(async () => {
-    for (const child of trackedChildren) {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
+    try {
+      await cleanupTrackedProcesses();
+      rmSync(testDirectory, { recursive: true, force: true });
+    } finally {
+      if (originalProcessLogPath === undefined) {
+        Reflect.deleteProperty(process.env, 'CCLSP_TEST_PROCESS_LOG');
+      } else {
+        process.env.CCLSP_TEST_PROCESS_LOG = originalProcessLogPath;
       }
     }
-
-    for (const processId of processIds(readProcessRecords()).reverse()) {
-      if (isProcessAlive(processId)) {
-        try {
-          process.kill(processId, 'SIGKILL');
-        } catch {
-          // The process may exit between the liveness check and signal.
-        }
-      }
-    }
-
-    if (originalProcessLogPath === undefined) {
-      Reflect.deleteProperty(process.env, 'CCLSP_TEST_PROCESS_LOG');
-    } else {
-      process.env.CCLSP_TEST_PROCESS_LOG = originalProcessLogPath;
-    }
-    rmSync(testDirectory, { recursive: true, force: true });
   });
 
   describe('LSP process lifecycle', () => {
@@ -306,32 +332,36 @@ describe('cclsp lifecycle integration', () => {
       await client.dispose();
     });
 
-    it('uses complete tree teardown for manual restarts', async () => {
-      const client = new LSPClient(await writeConfig('wrapper'));
-      await client.hover(sourceFilePath, { line: 0, character: 0 });
-      await waitFor(
-        () => readProcessRecords().filter(({ role }) => role === 'server').length === 1,
-        'first server generation'
-      );
-      const firstGeneration = readProcessRecords();
+    it(
+      'uses complete tree teardown for manual restarts',
+      async () => {
+        const client = new LSPClient(await writeConfig('wrapper'));
+        await client.hover(sourceFilePath, { line: 0, character: 0 });
+        await waitFor(
+          () => readProcessRecords().filter(({ role }) => role === 'server').length === 1,
+          'first server generation'
+        );
+        const firstGeneration = readProcessRecords();
 
-      const restart = await client.restartServers(['ts']);
-      expect(restart.success).toBe(true);
-      await waitFor(
-        () => readProcessRecords().filter(({ role }) => role === 'server').length === 2,
-        'second server generation'
-      );
-      await expectProcessesToExit(firstGeneration);
+        const restart = await client.restartServers(['ts']);
+        expect(restart.success).toBe(true);
+        await waitFor(
+          () => readProcessRecords().filter(({ role }) => role === 'server').length === 2,
+          'second server generation'
+        );
+        await expectProcessesToExit(firstGeneration);
 
-      const allRecords = readProcessRecords();
-      const replacementIds = processIds(allRecords).filter(
-        (processId) => !processIds(firstGeneration).includes(processId)
-      );
-      expect(replacementIds.some(isProcessAlive)).toBe(true);
+        const allRecords = readProcessRecords();
+        const replacementIds = processIds(allRecords).filter(
+          (processId) => !processIds(firstGeneration).includes(processId)
+        );
+        expect(replacementIds.some(isProcessAlive)).toBe(true);
 
-      await client.dispose();
-      await expectProcessesToExit(allRecords);
-    });
+        await client.dispose();
+        await expectProcessesToExit(allRecords);
+      },
+      TEST_TIMEOUT_MS
+    );
 
     it(
       'uses complete tree teardown for scheduled restarts',
@@ -418,33 +448,58 @@ describe('cclsp lifecycle integration', () => {
       expect(await activation).toBeInstanceOf(Error);
     });
 
-    it('shuts down an active language-server tree when stdin reaches EOF', async () => {
-      const mcp = spawnMcp(await writeConfig('wrapper'));
-      await initializeMcp(mcp);
-      await waitFor(() => mcp.stderr().includes('CCLSP Server running on stdio'), 'MCP startup');
-      expect(readProcessRecords()).toHaveLength(0);
+    it(
+      'shuts down an active language-server tree when stdin reaches EOF',
+      async () => {
+        const mcp = spawnMcp(await writeConfig('wrapper'));
+        await initializeMcp(mcp);
+        await waitFor(() => mcp.stderr().includes('CCLSP Server running on stdio'), 'MCP startup');
+        expect(readProcessRecords()).toHaveLength(0);
 
-      await activateLanguageServer(mcp);
-      const records = readProcessRecords();
-      mcp.child.stdin?.end();
+        await activateLanguageServer(mcp);
+        const records = readProcessRecords();
+        mcp.child.stdin?.end();
 
-      const exit = await waitForChildExit(mcp.child);
-      expect(exit).toEqual({ code: 0, signal: null });
-      await expectProcessesToExit(records);
-    });
+        const exit = await waitForChildExit(mcp.child);
+        expect(exit).toEqual({ code: 0, signal: null });
+        await expectProcessesToExit(records);
+      },
+      TEST_TIMEOUT_MS
+    );
 
-    for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) {
-      it(`shuts down an active language-server tree on ${signal}`, async () => {
+    it(
+      'awaits fallback cleanup for an active MCP host and detached language-server tree',
+      async () => {
         const mcp = spawnMcp(await writeConfig('wrapper'));
         await initializeMcp(mcp);
         await activateLanguageServer(mcp);
         const records = readProcessRecords();
 
-        mcp.child.kill(signal);
-        const exit = await waitForChildExit(mcp.child);
-        expect(exit).toEqual({ code: 0, signal: null });
+        const cleanedRecords = await cleanupTrackedProcesses();
+
+        expect(cleanedRecords).toEqual(expect.arrayContaining(records));
+        expect(mcp.child.signalCode).toBe('SIGKILL');
         await expectProcessesToExit(records);
-      });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) {
+      it(
+        `shuts down an active language-server tree on ${signal}`,
+        async () => {
+          const mcp = spawnMcp(await writeConfig('wrapper'));
+          await initializeMcp(mcp);
+          await activateLanguageServer(mcp);
+          const records = readProcessRecords();
+
+          mcp.child.kill(signal);
+          const exit = await waitForChildExit(mcp.child);
+          expect(exit).toEqual({ code: 0, signal: null });
+          await expectProcessesToExit(records);
+        },
+        TEST_TIMEOUT_MS
+      );
     }
 
     it(
