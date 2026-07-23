@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { join, normalize, relative } from 'node:path';
-import { loadGitignore, scanDirectoryForExtensions } from './file-scanner.js';
 import { logger } from './logger.js';
 import { loadConfig } from './lsp/config.js';
 import {
@@ -34,6 +33,8 @@ import type {
 } from './lsp/types.js';
 import type { SymbolKind } from './lsp/types.js';
 import { uriToPath } from './utils.js';
+
+const WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS = 5_000;
 
 export class LSPClient {
   private config: Config;
@@ -132,11 +133,11 @@ export class LSPClient {
     );
 
     // Collect servers to restart
-    const serversToRestart: Array<{ key: string; state: ServerState }> = [];
+    const serversToRestart: ServerState[] = [];
 
-    for (const [key, serverState] of this.serverManager.getRunningServers().entries()) {
+    for (const serverState of this.serverManager.getRunningServers().values()) {
       if (!extensions || extensions.some((ext) => serverState.config.extensions.includes(ext))) {
-        serversToRestart.push({ key, state: serverState });
+        serversToRestart.push(serverState);
       }
     }
 
@@ -148,22 +149,11 @@ export class LSPClient {
     }
 
     // Restart each server by disposing and re-getting via serverManager
-    for (const { state } of serversToRestart) {
+    for (const state of serversToRestart) {
       const serverDesc = `${state.config.command.join(' ')} (${state.config.extensions.join(', ')})`;
 
       try {
-        // Clear existing timer
-        if (state.restartTimer) {
-          clearTimeout(state.restartTimer);
-          state.restartTimer = undefined;
-        }
-
-        // Terminate old server
-        state.process.kill();
-
-        // Remove from running servers and start new one
-        this.serverManager.getRunningServers().delete(JSON.stringify(state.config));
-        await this.serverManager.getServer(state.config);
+        await this.serverManager.restartServer(state);
 
         restarted.push(serverDesc);
         logger.debug(`[restartServers] Successfully restarted: ${serverDesc}\n`);
@@ -285,16 +275,47 @@ export class LSPClient {
   }
 
   async workspaceSymbol(query: string): Promise<SymbolInformation[]> {
-    const servers = Array.from(this.serverManager.getRunningServers().values());
-    if (servers.length === 0) {
-      logger.debug('[workspaceSymbol] No LSP servers running\n');
-      return [];
+    const symbolResults = await Promise.allSettled(
+      this.config.servers.map(async (serverConfig) => {
+        let startupTimeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const serverState = await Promise.race([
+            this.serverManager.getServer(serverConfig),
+            new Promise<never>((_, reject) => {
+              startupTimeout = setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      `LSP server startup timed out after ${WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS}ms`
+                    )
+                  ),
+                WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS
+              );
+            }),
+          ]);
+          return await opsWorkspaceSymbol(serverState, query);
+        } finally {
+          if (startupTimeout) {
+            clearTimeout(startupTimeout);
+          }
+        }
+      })
+    );
+    const symbols: SymbolInformation[] = [];
+
+    for (const [index, result] of symbolResults.entries()) {
+      if (result.status === 'fulfilled') {
+        symbols.push(...result.value);
+        continue;
+      }
+
+      const serverConfig = this.config.servers[index];
+      logger.error(
+        `[workspaceSymbol] Failed for ${serverConfig?.command.join(' ') ?? 'configured server'}: ${result.reason}\n`
+      );
     }
 
-    const serverState = servers[0];
-    if (!serverState) return [];
-
-    return opsWorkspaceSymbol(serverState, query);
+    return symbols;
   }
 
   async findImplementation(filePath: string, position: Position): Promise<Location[]> {
@@ -319,75 +340,7 @@ export class LSPClient {
     return opsOutgoingCalls(serverState, item);
   }
 
-  async preloadServers(debug = true): Promise<void> {
-    if (debug) {
-      logger.info('Scanning configured server directories for supported file types\n');
-    }
-
-    const serversToStart = new Set<LSPServerConfig>();
-
-    // Scan each server's rootDir for its configured extensions
-    for (const serverConfig of this.config.servers) {
-      const serverDir = serverConfig.rootDir || process.cwd();
-
-      if (debug) {
-        logger.info(
-          `Scanning ${serverDir} for extensions: ${serverConfig.extensions.join(', ')}\n`
-        );
-      }
-
-      try {
-        const ig = await loadGitignore(serverDir);
-        const foundExtensions = await scanDirectoryForExtensions(serverDir, 3, ig, false);
-
-        // Check if any of this server's extensions are found in its rootDir
-        const hasMatchingExtensions = serverConfig.extensions.some((ext) =>
-          foundExtensions.has(ext)
-        );
-
-        if (hasMatchingExtensions) {
-          serversToStart.add(serverConfig);
-          if (debug) {
-            const matchingExts = serverConfig.extensions.filter((ext) => foundExtensions.has(ext));
-            logger.info(`Found matching extensions in ${serverDir}: ${matchingExts.join(', ')}\n`);
-          }
-        }
-      } catch (error) {
-        if (debug) {
-          logger.error(`Failed to scan ${serverDir}: ${error}\n`);
-        }
-      }
-    }
-
-    if (debug) {
-      logger.info(`Starting ${serversToStart.size} LSP servers...\n`);
-    }
-
-    const startPromises = Array.from(serversToStart).map(async (serverConfig) => {
-      try {
-        if (debug) {
-          logger.info(`Preloading LSP server: ${serverConfig.command.join(' ')}\n`);
-        }
-        await this.serverManager.getServer(serverConfig);
-        if (debug) {
-          logger.info(
-            `Successfully preloaded LSP server for extensions: ${serverConfig.extensions.join(', ')}\n`
-          );
-        }
-      } catch (error) {
-        logger.error(
-          `Failed to preload LSP server for ${serverConfig.extensions.join(', ')}: ${error}\n`
-        );
-      }
-    });
-
-    await Promise.all(startPromises);
-    if (debug) {
-      logger.info('LSP server preloading completed\n');
-    }
-  }
-
-  dispose(): void {
-    this.serverManager.dispose();
+  dispose(): Promise<void> {
+    return this.serverManager.dispose();
   }
 }

@@ -1,9 +1,7 @@
 %% Sequence Diagram: LSP Server Lifecycle (POST-REFACTOR)
 %%
-%% Shows server start, auto-restart, manual restart, and dispose flows.
-%% Includes concurrency protection via serversStarting map.
-%% Preload and restart logic lives in LSPClient (src/lsp-client.ts).
-%% Server spawning and initialization lives in ServerManager (src/lsp/server-manager.ts).
+%% Shows lazy server start, auto-restart, manual restart, and complete teardown.
+%% Includes startup concurrency protection and idempotent shutdown.
 
 sequenceDiagram
     participant IT as index.ts
@@ -11,21 +9,28 @@ sequenceDiagram
     participant SM as ServerManager<br/>(src/lsp/server-manager.ts)
     participant AR as AdapterRegistry<br/>(adapters/registry.ts)
     participant TR as JsonRpcTransport<br/>(src/lsp/json-rpc.ts)
+    participant PT as ProcessTree<br/>(src/lsp/process-tree.ts)
     participant LS as LSP Server Process
-    participant FS as FileScanner<br/>(file-scanner.ts)
 
-    Note over IT,FS: === SERVER PRELOAD (on startup) ===
+    Note over IT,LS: === MCP STARTUP (NO LSP PROCESSES) ===
 
-    IT->>LC: preloadServers()
-    Note over LC: preloadServers() lives in LSPClient<br/>scans directories, then delegates server start
+    IT->>IT: registerTools() and connect stdio transport
+    Note over IT,LS: Startup does not scan the repository<br/>or preload configured language servers
 
-    LC->>FS: loadGitignore(serverDir)
-    LC->>FS: scanDirectoryForExtensions(serverDir, 3)
-    FS-->>LC: Set of found extensions
+    Note over IT,LS: === LAZY START (FIRST TOOL REQUEST THAT NEEDS LSP) ===
+    Note over LC,LS: Path-based tools start one matching server.<br/>workspace/symbol starts configured servers independently on demand,<br/>bounds each startup at 5 seconds, and aggregates successful responses.
 
-    loop For each server config with matching extensions
-        LC->>SM: getServer(serverConfig)
-        SM->>LS: spawn(command, args, { stdio: pipe })
+    IT->>LC: findDefinition("file.ts", position)
+    LC->>SM: getServer(serverConfig)
+
+    alt Server already running
+        SM-->>LC: cached ServerState
+    else Server startup already in progress
+        SM->>SM: await serversStarting.ready
+        SM-->>LC: shared ServerState
+    else First matching request
+        SM->>LS: spawn(command, args, { stdio: pipe, detached: POSIX })
+        SM->>SM: create ServerState and store<br/>{ state, ready } in serversStarting
         SM->>AR: getAdapter(serverConfig)
         AR-->>SM: adapter or undefined
 
@@ -48,64 +53,55 @@ sequenceDiagram
             Note over SM: Timer stored in ServerState
         end
 
-        Note over SM: Store in servers Map<br/>key = JSON.stringify(config)
+        SM->>SM: cache ServerState in servers<br/>and delete startup record
         SM-->>LC: ServerState
     end
 
-    Note over IT,FS: === CONCURRENT ACCESS PROTECTION ===
-
-    par Request A arrives
-        IT->>LC: findDefinition("file.ts", pos)
-        LC->>SM: getServer("file.ts")
-        Note over SM: Server not in servers Map<br/>Not in serversStarting Map
-        SM->>SM: startServer(config)
-        Note over SM: Store promise in serversStarting Map
-    and Request B arrives simultaneously
-        IT->>LC: findReferences("file.ts", pos)
-        LC->>SM: getServer("file.ts")
-        Note over SM: Found promise in serversStarting Map<br/>Await existing promise
-    end
-    Note over SM: Same ServerState returned to both<br/>Move from serversStarting to servers Map
-
-    Note over IT,FS: === AUTO-RESTART (timer-based) ===
+    Note over IT,LS: === AUTO-RESTART (TIMER-BASED) ===
 
     Note over SM: restartInterval timer fires<br/>restartServer(serverState) called
-    SM->>SM: clearTimeout(restartTimer)
-    SM->>LS: process.kill()
-    SM->>SM: servers.delete(key)
-    SM->>SM: startServer(config)
-    SM->>LS: spawn new process
-    SM->>TR: sendRequest("initialize")
-    TR->>LS: JSON-RPC message
-    LS-->>TR: InitializeResult
-    TR-->>SM: InitializeResult
+    SM->>SM: stopServer(serverState)
+    SM->>PT: terminateProcessTree(process, shutdown, exit)
+    PT->>TR: sendRequest("shutdown", null)
+    TR->>LS: LSP shutdown request
+    alt Windows
+        PT->>LS: taskkill /t /f while root PID still identifies the tree
+    else POSIX
+        PT->>TR: sendNotification("exit", null)
+        TR->>LS: LSP exit notification
+        PT->>LS: wait, then process-group SIGTERM/SIGKILL
+    end
+    SM->>SM: getServer(config)
+    SM->>LS: spawn and initialize replacement
     Note over SM: New ServerState replaces old in servers Map
 
-    Note over IT,FS: === MANUAL RESTART ===
+    Note over IT,LS: === MANUAL RESTART ===
 
     IT->>LC: restartServers(["ts", "tsx"])
-    Note over LC: restartServers() lives in LSPClient<br/>iterates servers, disposes, re-gets
+    Note over LC: Select matching running servers
 
     loop For each server with matching extensions
-        LC->>LC: clearTimeout(state.restartTimer)
-        LC->>LC: state.process.kill()
-        LC->>SM: getRunningServers().delete(key)
-        LC->>SM: getServer(config)
-        SM->>LS: spawn new process
+        LC->>SM: restartServer(serverState)
+        Note over SM,PT: Uses the same stopServer and<br/>complete tree teardown as auto-restart
         SM-->>LC: new ServerState
     end
 
     LC-->>IT: { success, restarted[], failed[], message }
 
-    Note over IT,FS: === DISPOSE (shutdown) ===
+    Note over IT,LS: === MCP SHUTDOWN / DISCONNECT ===
 
-    Note over IT: SIGINT or SIGTERM received
+    Note over IT: MCP transport close, stdin end/close/error,<br/>SIGHUP, SIGINT, SIGTERM, or startup error
+    IT->>IT: shutdown(reason) returns shared shutdownPromise
+    Note over IT: A 5-second fallback bounds total shutdown time
     IT->>LC: dispose()
     LC->>SM: dispose()
+    SM->>SM: mark disposed and capture<br/>running plus starting ServerState objects
 
-    loop For each server in servers Map
-        SM->>SM: clearTimeout(restartTimer)
-        SM->>LS: process.kill()
+    loop For each running or starting server
+        SM->>SM: stopServer(serverState)
+        Note over SM,PT: stopServer is idempotent and uses<br/>LSP shutdown/exit plus process-tree teardown
     end
 
-    SM->>SM: servers.clear()
+    SM->>SM: await startup readiness settlement
+    SM->>SM: clear servers and serversStarting
+    IT->>IT: close MCP server unless transport already closed

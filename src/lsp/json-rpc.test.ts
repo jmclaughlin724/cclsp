@@ -136,9 +136,9 @@ describe('JsonRpcTransport', () => {
       expect(promise).rejects.toThrow('LSP request timeout: slow/method (50ms)');
     });
 
-    it('assigns unique IDs to each request', () => {
-      transport.sendRequest('method1', {});
-      transport.sendRequest('method2', {});
+    it('assigns unique IDs to each request', async () => {
+      const firstRequest = transport.sendRequest('method1', {});
+      const secondRequest = transport.sendRequest('method2', {});
 
       const raw1 = mock.stdinData[0] as string;
       const raw2 = mock.stdinData[1] as string;
@@ -146,6 +146,10 @@ describe('JsonRpcTransport', () => {
       const msg2 = JSON.parse(raw2.substring(raw2.indexOf('{')));
 
       expect(msg1.id).not.toBe(msg2.id);
+      mock.simulateResponse({ jsonrpc: '2.0', id: msg1.id, result: null });
+      mock.simulateResponse({ jsonrpc: '2.0', id: msg2.id, result: null });
+      await expect(firstRequest).resolves.toBeNull();
+      await expect(secondRequest).resolves.toBeNull();
     });
   });
 
