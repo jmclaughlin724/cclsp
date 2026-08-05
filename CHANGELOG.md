@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-08-05
+
+Fork-only release from `jmclaughlin724/cclsp`; not published to npm. Install by git spec, e.g. `npx -y github:jmclaughlin724/cclsp#<commit-sha>`.
+
+### Fixed
+
+- **Process-tree teardown** (`src/lsp/process-tree.ts`): staged termination of spawned LSP server process trees so child language servers no longer outlive the MCP server
+- **Idempotent `dispose()`** in `server-manager.ts`: repeated disposal is safe and cannot double-kill or leak servers
+- **Shutdown path** (`index.ts`): rewritten to handle seven shutdown triggers with a force-exit watchdog so the process always terminates
+
+### Changed
+
+- **Lazy server start**: LSP servers start on first use instead of at MCP startup
+
 ## [0.6.1] - 2025-10-20
 
 ### Enhanced
