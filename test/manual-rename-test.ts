@@ -1,8 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Manual test script for rename operations
- * Run with: bun test/manual-rename-test.ts
- */
 
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -90,7 +86,6 @@ async function runMCPCommand(args: RenameArgs): Promise<MCPResult> {
         reject(new Error(`MCP server exited with code ${code}`));
       } else {
         try {
-          // Parse JSON-RPC response
           const lines = output.split('\n');
           for (const line of lines) {
             if (line.includes('"result"')) {
@@ -106,7 +101,6 @@ async function runMCPCommand(args: RenameArgs): Promise<MCPResult> {
       }
     });
 
-    // Send JSON-RPC request
     const request = {
       jsonrpc: '2.0',
       id: 1,
@@ -125,13 +119,11 @@ async function runMCPCommand(args: RenameArgs): Promise<MCPResult> {
 async function setupTestEnvironment() {
   console.log('Setting up test environment...');
 
-  // Clean and create test directory
   if (existsSync(TEST_DIR)) {
     rmSync(TEST_DIR, { recursive: true, force: true });
   }
   mkdirSync(TEST_DIR, { recursive: true });
 
-  // Copy fixtures to test directory
   for (const testCase of testCases) {
     const src = join(FIXTURES_DIR, testCase.fixture);
     const dest = join(TEST_DIR, testCase.testFile);
@@ -144,7 +136,6 @@ async function setupTestEnvironment() {
     }
   }
 
-  // Create a config file for LSP servers
   const config = {
     servers: [
       {
@@ -174,13 +165,11 @@ async function runTest(testCase: TestCase, dryRun: boolean) {
 
   const testFile = join(TEST_DIR, testCase.testFile);
 
-  // Read original content
   const originalContent = readFileSync(testFile, 'utf-8');
   console.log('\nOriginal content (first 10 lines):');
   console.log(originalContent.split('\n').slice(0, 10).join('\n'));
 
   try {
-    // Run rename operation
     const result = await runMCPCommand({
       file_path: testFile,
       symbol_name: testCase.oldName,
@@ -192,12 +181,10 @@ async function runTest(testCase: TestCase, dryRun: boolean) {
     console.log(result.content[0]?.text || 'No response text');
 
     if (!dryRun) {
-      // Read modified content
       const modifiedContent = readFileSync(testFile, 'utf-8');
       console.log('\nModified content (first 10 lines):');
       console.log(modifiedContent.split('\n').slice(0, 10).join('\n'));
 
-      // Verify expected changes
       console.log('\nVerifying expected changes:');
       for (const expected of testCase.expectedChanges) {
         if (modifiedContent.includes(expected)) {
@@ -207,7 +194,6 @@ async function runTest(testCase: TestCase, dryRun: boolean) {
         }
       }
 
-      // Check that old name is gone
       if (!modifiedContent.includes(testCase.oldName)) {
         console.log(`✅ Old name "${testCase.oldName}" successfully replaced`);
       } else {
@@ -223,7 +209,6 @@ async function main() {
   console.log('Manual Rename Test Script');
   console.log('=========================\n');
 
-  // Build the project first
   console.log('Building project...');
   const { execSync } = require('node:child_process');
   try {
@@ -234,21 +219,15 @@ async function main() {
     process.exit(1);
   }
 
-  // Setup test environment
   await setupTestEnvironment();
 
-  // Change to test directory for relative paths
   process.chdir(TEST_DIR);
 
-  // Run tests
   for (const testCase of testCases) {
-    // First run with dry_run to preview changes
     await runTest(testCase, true);
 
-    // Then run actual rename
     await runTest(testCase, false);
 
-    // Restore original file for next test
     const src = join(FIXTURES_DIR, testCase.fixture);
     const dest = join(TEST_DIR, testCase.testFile);
     copyFileSync(src, dest);
@@ -259,5 +238,4 @@ async function main() {
   console.log('Test files are in:', TEST_DIR);
 }
 
-// Run the tests
-main().catch(console.error);
+void main().catch(console.error);

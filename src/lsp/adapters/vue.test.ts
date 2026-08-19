@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+
 import { VueLanguageServerAdapter } from './vue.js';
 
 describe('VueLanguageServerAdapter', () => {
@@ -53,15 +54,11 @@ describe('VueLanguageServerAdapter', () => {
 
   describe('handleRequest', () => {
     it('should handle tsserver/request for projectInfo', async () => {
-      const mockState = {
-        config: { extensions: ['vue'], command: ['vue-language-server'] },
-      } as any;
-
-      const result = await adapter.handleRequest(
-        'tsserver/request',
-        [1, '_vue:projectInfo', { file: '/test.vue' }],
-        mockState
-      );
+      const result = await adapter.handleRequest('tsserver/request', [
+        1,
+        '_vue:projectInfo',
+        { file: '/test.vue' },
+      ]);
 
       expect(result).toEqual([
         1,
@@ -73,23 +70,13 @@ describe('VueLanguageServerAdapter', () => {
     });
 
     it('should handle tsserver/request with default response', async () => {
-      const mockState = {
-        config: { extensions: ['vue'], command: ['vue-language-server'] },
-      } as any;
-
-      const result = await adapter.handleRequest(
-        'tsserver/request',
-        [2, 'someOtherRequest', {}],
-        mockState
-      );
+      const result = await adapter.handleRequest('tsserver/request', [2, 'someOtherRequest', {}]);
 
       expect(result).toEqual([2, {}]);
     });
 
     it('should reject unhandled methods', async () => {
-      const mockState = {} as any;
-
-      await expect(adapter.handleRequest('textDocument/definition', {}, mockState)).rejects.toThrow(
+      await expect(adapter.handleRequest('textDocument/definition', {})).rejects.toThrow(
         'Unhandled request: textDocument/definition'
       );
     });

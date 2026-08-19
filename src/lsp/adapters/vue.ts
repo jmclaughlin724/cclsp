@@ -1,18 +1,7 @@
 import { logger } from '../../logger.js';
 import type { LSPServerConfig } from '../../types.js';
-import type { ServerAdapter, ServerState } from '../types.js';
+import type { ServerAdapter } from '../types.js';
 
-/**
- * Adapter for Vue Language Server (@vue/language-server).
- *
- * Vue Language Server uses a non-standard tsserver/request protocol
- * for TypeScript integration. This adapter handles these custom requests
- * to prevent timeouts and errors.
- *
- * Issues addressed:
- * - Responds to tsserver/request notifications
- * - Extended timeouts for operations that require TypeScript analysis
- */
 export class VueLanguageServerAdapter implements ServerAdapter {
   readonly name = 'vue-language-server';
 
@@ -22,18 +11,18 @@ export class VueLanguageServerAdapter implements ServerAdapter {
     );
   }
 
-  handleRequest(method: string, params: unknown, state: ServerState): Promise<unknown> {
-    // Handle vue-language-server's custom tsserver/request protocol
+  handleRequest(method: string, params: unknown): Promise<unknown> {
     if (method === 'tsserver/request') {
-      const requestParams = params as [number, string, unknown];
-      const [id, requestType] = requestParams;
+      const id = Array.isArray(params) && typeof params[0] === 'number' ? params[0] : undefined;
+      const requestType =
+        Array.isArray(params) && typeof params[1] === 'string' ? params[1] : undefined;
+      if (id === undefined || requestType === undefined) {
+        return Promise.reject(new Error('Invalid tsserver/request params'));
+      }
 
       logger.debug(`[DEBUG VueAdapter] Handling tsserver/request: ${requestType} (id: ${id})\n`);
 
-      // Respond to project info requests
       if (requestType === '_vue:projectInfo') {
-        // Return minimal response to unblock the server
-        // The server can work without full TypeScript project info
         return Promise.resolve([
           id,
           {
@@ -43,8 +32,6 @@ export class VueLanguageServerAdapter implements ServerAdapter {
         ]);
       }
 
-      // Default empty response for other tsserver requests
-      // This prevents the server from hanging waiting for responses
       return Promise.resolve([id, {}]);
     }
 
@@ -52,13 +39,11 @@ export class VueLanguageServerAdapter implements ServerAdapter {
   }
 
   getTimeout(method: string): number | undefined {
-    // Vue language server can be slow on certain operations
-    // that require TypeScript analysis
     const timeouts: Record<string, number> = {
-      'textDocument/documentSymbol': 60000, // 60 seconds
-      'textDocument/definition': 45000, // 45 seconds
-      'textDocument/references': 45000, // 45 seconds
-      'textDocument/rename': 45000, // 45 seconds
+      'textDocument/documentSymbol': 60000,
+      'textDocument/definition': 45000,
+      'textDocument/references': 45000,
+      'textDocument/rename': 45000,
     };
     return timeouts[method];
   }

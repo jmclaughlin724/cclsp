@@ -1,4 +1,4 @@
-import { resolvePath, textResult } from './helpers.js';
+import { requireString, resolvePath, textResult } from './helpers.js';
 import type { ToolDefinition } from './registry.js';
 
 export const getDiagnosticsTool: ToolDefinition = {
@@ -16,13 +16,14 @@ export const getDiagnosticsTool: ToolDefinition = {
     required: ['file_path'],
   },
   handler: async (args, client) => {
-    const { file_path } = args as { file_path: string };
+    const file_path = requireString(args, 'file_path');
     const absolutePath = resolvePath(file_path);
 
     try {
-      const diagnostics = await client.getDiagnostics(absolutePath);
+      const serverDiagnostics = await client.getDiagnostics(absolutePath);
+      const total = serverDiagnostics.reduce((count, group) => count + group.diagnostics.length, 0);
 
-      if (diagnostics.length === 0) {
+      if (total === 0) {
         return textResult(
           `No diagnostics found for ${file_path}. The file has no errors, warnings, or hints.`
         );
@@ -35,17 +36,20 @@ export const getDiagnosticsTool: ToolDefinition = {
         4: 'Hint',
       };
 
-      const diagnosticMessages = diagnostics.map((diag) => {
-        const severity = diag.severity ? severityMap[diag.severity] || 'Unknown' : 'Unknown';
-        const code = diag.code ? ` [${diag.code}]` : '';
-        const source = diag.source ? ` (${diag.source})` : '';
-        const { start, end } = diag.range;
+      const sections = serverDiagnostics.map((group) => {
+        const messages = group.diagnostics.map((diag) => {
+          const severity = diag.severity ? severityMap[diag.severity] || 'Unknown' : 'Unknown';
+          const code = diag.code ? ` [${diag.code}]` : '';
+          const source = diag.source ? ` (${diag.source})` : '';
+          const { start, end } = diag.range;
 
-        return `• ${severity}${code}${source}: ${diag.message}\n  Location: Line ${start.line + 1}, Column ${start.character + 1} to Line ${end.line + 1}, Column ${end.character + 1}`;
+          return `• ${severity}${code}${source}: ${diag.message}\n  Location: Line ${start.line + 1}, Column ${start.character + 1} to Line ${end.line + 1}, Column ${end.character + 1}`;
+        });
+        return `Source: ${group.server}\n${messages.join('\n\n')}`;
       });
 
       return textResult(
-        `Found ${diagnostics.length} diagnostic${diagnostics.length === 1 ? '' : 's'} in ${file_path}:\n\n${diagnosticMessages.join('\n\n')}`
+        `Found ${total} diagnostic${total === 1 ? '' : 's'} in ${file_path}:\n\n${sections.join('\n\n')}`
       );
     } catch (error) {
       return textResult(

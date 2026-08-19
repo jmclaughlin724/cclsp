@@ -7,20 +7,20 @@
 
 ### Component Inventory
 
-| Component | File | Lines | Responsibility |
-|-----------|------|-------|----------------|
-| MCP Server | `index.ts` | ~1200 | Entry point, tool registration, request routing |
-| LSP Client | `src/lsp-client.ts` | ~1880 | Server lifecycle, JSON-RPC, document sync, all LSP ops |
-| Types | `src/types.ts` | ~200 | LSP protocol type definitions |
-| Utils | `src/utils.ts` | ~17 | Path/URI conversions |
-| File Editor | `src/file-editor.ts` | ~318 | Atomic workspace edit application |
-| File Scanner | `src/file-scanner.ts` | ~169 | Directory scanning with gitignore |
-| Language Servers | `src/language-servers.ts` | ~222 | Pre-configured server registry |
-| Setup Wizard | `src/setup.ts` | ~711 | Interactive CLI configuration |
-| Adapter Types | `src/lsp/adapters/types.ts` | ~88 | ServerAdapter interface |
-| Adapter Registry | `src/lsp/adapters/registry.ts` | ~44 | Singleton adapter lookup |
-| Vue Adapter | `src/lsp/adapters/vue.ts` | ~66 | Vue Language Server support |
-| Pyright Adapter | `src/lsp/adapters/pyright.ts` | ~45 | Pyright timeout extensions |
+| Component        | File                           | Lines | Responsibility                                         |
+| ---------------- | ------------------------------ | ----- | ------------------------------------------------------ |
+| MCP Server       | `index.ts`                     | ~1200 | Entry point, tool registration, request routing        |
+| LSP Client       | `src/lsp-client.ts`            | ~1880 | Server lifecycle, JSON-RPC, document sync, all LSP ops |
+| Types            | `src/types.ts`                 | ~200  | LSP protocol type definitions                          |
+| Utils            | `src/utils.ts`                 | ~17   | Path/URI conversions                                   |
+| File Editor      | `src/file-editor.ts`           | ~318  | Atomic workspace edit application                      |
+| File Scanner     | `src/file-scanner.ts`          | ~169  | Directory scanning with gitignore                      |
+| Language Servers | `src/language-servers.ts`      | ~222  | Pre-configured server registry                         |
+| Setup Wizard     | `src/setup.ts`                 | ~711  | Interactive CLI configuration                          |
+| Adapter Types    | `src/lsp/adapters/types.ts`    | ~88   | ServerAdapter interface                                |
+| Adapter Registry | `src/lsp/adapters/registry.ts` | ~44   | Singleton adapter lookup                               |
+| Vue Adapter      | `src/lsp/adapters/vue.ts`      | ~66   | Vue Language Server support                            |
+| Pyright Adapter  | `src/lsp/adapters/pyright.ts`  | ~45   | Pyright timeout extensions                             |
 
 ### Strengths (S1-S7)
 
@@ -47,20 +47,20 @@
 
 ### Actual Tool Inventory (12 tools in `index.ts`)
 
-| Tool | LSPClient Method | LSP Method |
-|------|-----------------|------------|
-| `find_definition` | `findDefinition()` | `textDocument/definition` |
-| `find_references` | `findReferences()` | `textDocument/references` |
-| `find_implementation` | `findImplementation()` | `textDocument/implementation` |
-| `rename_symbol` | `renameSymbol()` | `textDocument/rename` |
-| `rename_symbol_strict` | `renameSymbol()` | `textDocument/rename` (with validation) |
-| `get_diagnostics` | `getDiagnostics()` | diagnostics cache query |
-| `get_hover` | `hover()` | `textDocument/hover` |
-| `find_workspace_symbols` | `findSymbolsByName()` | `workspace/symbol` |
-| `prepare_call_hierarchy` | `prepareCallHierarchy()` | `textDocument/prepareCallHierarchy` |
-| `get_incoming_calls` | `incomingCalls()` | `callHierarchy/incomingCalls` |
-| `get_outgoing_calls` | `outgoingCalls()` | `callHierarchy/outgoingCalls` |
-| `restart_server` | `restartServers()` | N/A (lifecycle) |
+| Tool                     | LSPClient Method         | LSP Method                              |
+| ------------------------ | ------------------------ | --------------------------------------- |
+| `find_definition`        | `findDefinition()`       | `textDocument/definition`               |
+| `find_references`        | `findReferences()`       | `textDocument/references`               |
+| `find_implementation`    | `findImplementation()`   | `textDocument/implementation`           |
+| `rename_symbol`          | `renameSymbol()`         | `textDocument/rename`                   |
+| `rename_symbol_strict`   | `renameSymbol()`         | `textDocument/rename` (with validation) |
+| `get_diagnostics`        | `getDiagnostics()`       | diagnostics cache query                 |
+| `get_hover`              | `hover()`                | `textDocument/hover`                    |
+| `find_workspace_symbols` | `findSymbolsByName()`    | `workspace/symbol`                      |
+| `prepare_call_hierarchy` | `prepareCallHierarchy()` | `textDocument/prepareCallHierarchy`     |
+| `get_incoming_calls`     | `incomingCalls()`        | `callHierarchy/incomingCalls`           |
+| `get_outgoing_calls`     | `outgoingCalls()`        | `callHierarchy/outgoingCalls`           |
+| `restart_server`         | `restartServers()`       | N/A (lifecycle)                         |
 
 ## 2. Proposed Architecture
 
@@ -250,6 +250,7 @@ Handles `CCLSP_CONFIG_PATH` env var, `cclsp.json` file discovery, and schema val
 ### 2.3 Diagrams
 
 See companion Mermaid diagrams in `docs/`:
+
 - `architecture-current.mmd` -- Current module dependency graph
 - `architecture-proposed.mmd` -- Proposed module dependency graph
 - `sequence-find-definition.mmd` -- Request flow for find_definition
@@ -262,40 +263,40 @@ See companion Mermaid diagrams in `docs/`:
 
 Each step produces a fully working state with passing tests.
 
-| Step | Action | Validates |
-|------|--------|-----------|
-| 1 | Extract `src/lsp/types.ts` -- consolidate all LSP and internal types, remove `ServerState` duplication | `bun run typecheck` passes |
-| 2 | Extract `src/lsp/json-rpc.ts` -- pull message framing and ID correlation out of `lsp-client.ts` | Existing tests pass, manual test confirms tool calls work |
-| 3 | Extract `src/lsp/config.ts` -- move config loading/validation, replace `process.exit` with thrown errors | Config-related tests pass |
-| 4 | Extract `src/lsp/document-manager.ts` -- pull didOpen/didChange/didClose tracking | Document sync tests pass |
-| 5 | Extract `src/lsp/server-manager.ts` -- pull spawn, restart, lifecycle, adapter integration | Server lifecycle tests pass |
-| 6 | Extract `src/lsp/diagnostics.ts` -- pull diagnostics cache | Diagnostics tests pass |
-| 7 | Extract `src/lsp/operations.ts` -- remaining LSP operations become thin orchestration | All LSP operation tests pass |
-| 8 | Create `src/tools/registry.ts` + tool group files -- declarative tool definitions | Tool handler tests pass |
-| 9 | Slim down `index.ts` -- replace if/else chain with `registerTools(server, toolDefs)`, retain `LSPClient` as thin facade | Full integration test passes |
+| Step | Action                                                                                                                  | Validates                                                 |
+| ---- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| 1    | Extract `src/lsp/types.ts` -- consolidate all LSP and internal types, remove `ServerState` duplication                  | `bun run typecheck` passes                                |
+| 2    | Extract `src/lsp/json-rpc.ts` -- pull message framing and ID correlation out of `lsp-client.ts`                         | Existing tests pass, manual test confirms tool calls work |
+| 3    | Extract `src/lsp/config.ts` -- move config loading/validation, replace `process.exit` with thrown errors                | Config-related tests pass                                 |
+| 4    | Extract `src/lsp/document-manager.ts` -- pull didOpen/didChange/didClose tracking                                       | Document sync tests pass                                  |
+| 5    | Extract `src/lsp/server-manager.ts` -- pull spawn, restart, lifecycle, adapter integration                              | Server lifecycle tests pass                               |
+| 6    | Extract `src/lsp/diagnostics.ts` -- pull diagnostics cache                                                              | Diagnostics tests pass                                    |
+| 7    | Extract `src/lsp/operations.ts` -- remaining LSP operations become thin orchestration                                   | All LSP operation tests pass                              |
+| 8    | Create `src/tools/registry.ts` + tool group files -- declarative tool definitions                                       | Tool handler tests pass                                   |
+| 9    | Slim down `index.ts` -- replace if/else chain with `registerTools(server, toolDefs)`, retain `LSPClient` as thin facade | Full integration test passes                              |
 
 ### Phase 2: Quality Improvements (after Phase 1 is stable)
 
-| Step | Action |
-|------|--------|
-| A | Add structured logger with `CCLSP_LOG_LEVEL` env var (custom lightweight, no external dep) |
-| B | Clean adapter interface -- remove `isMethodSupported`, `provideFallback`; wire `customizeInitializeParams` |
-| C | Fix version: read from `package.json` at build time or import |
-| D | Fix/remove outdated `mcp-tools.test.ts` (`use_zero_index` parameter) |
-| E | Add graceful degradation: individual server failures don't crash the process |
-| F | Expand test coverage for new modules (target: each module has own test file) |
+| Step | Action                                                                                                     |
+| ---- | ---------------------------------------------------------------------------------------------------------- |
+| A    | Add structured logger with `CCLSP_LOG_LEVEL` env var (custom lightweight, no external dep)                 |
+| B    | Clean adapter interface -- remove `isMethodSupported`, `provideFallback`; wire `customizeInitializeParams` |
+| C    | Fix version: read from `package.json` at build time or import                                              |
+| D    | Fix/remove outdated `mcp-tools.test.ts` (`use_zero_index` parameter)                                       |
+| E    | Add graceful degradation: individual server failures don't crash the process                               |
+| F    | Expand test coverage for new modules (target: each module has own test file)                               |
 
 ## 4. Risk Assessment
 
-| Risk | Likelihood | Impact | Mitigation |
-|------|-----------|--------|------------|
-| Regression during LSPClient decomposition | Medium | High | Each step has passing tests as gate; keep old file until step is validated |
-| JSON-RPC extraction breaks message ordering | Low | High | Preserve exact buffer/correlation logic; add targeted unit tests for edge cases |
-| Tool registry changes break MCP protocol compliance | Low | Medium | Keep tool schemas identical; validate with `bun run test:manual` at each step |
-| Adapter integration breaks during ServerManager extraction | Medium | Medium | Test with Vue and Pyright servers specifically; adapters are auto-detected |
-| Document version tracking drift after DocumentManager extraction | Low | Medium | Unit test version incrementing; integration test with real LSP server |
-| Circular dependencies between extracted modules | Medium | High | Enforce strict dependency direction: types <- transport <- server-manager <- document-manager <- operations <- facade. Use `madge` or manual review to detect cycles before merging each step |
-| Large PR size makes review difficult | Medium | Low | Each phase step is a separate commit; can be reviewed incrementally |
+| Risk                                                             | Likelihood | Impact | Mitigation                                                                                                                                                                                    |
+| ---------------------------------------------------------------- | ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Regression during LSPClient decomposition                        | Medium     | High   | Each step has passing tests as gate; keep old file until step is validated                                                                                                                    |
+| JSON-RPC extraction breaks message ordering                      | Low        | High   | Preserve exact buffer/correlation logic; add targeted unit tests for edge cases                                                                                                               |
+| Tool registry changes break MCP protocol compliance              | Low        | Medium | Keep tool schemas identical; validate with `bun run test:manual` at each step                                                                                                                 |
+| Adapter integration breaks during ServerManager extraction       | Medium     | Medium | Test with Vue and Pyright servers specifically; adapters are auto-detected                                                                                                                    |
+| Document version tracking drift after DocumentManager extraction | Low        | Medium | Unit test version incrementing; integration test with real LSP server                                                                                                                         |
+| Circular dependencies between extracted modules                  | Medium     | High   | Enforce strict dependency direction: types <- transport <- server-manager <- document-manager <- operations <- facade. Use `madge` or manual review to detect cycles before merging each step |
+| Large PR size makes review difficult                             | Medium     | Low    | Each phase step is a separate commit; can be reviewed incrementally                                                                                                                           |
 
 ## 5. Acceptance Criteria
 

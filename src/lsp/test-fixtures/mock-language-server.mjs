@@ -85,6 +85,8 @@ if (mode === 'wrapper') {
             hoverProvider: true,
             textDocumentSync: 1,
             workspaceSymbolProvider: true,
+            diagnosticProvider: { interFileDependencies: false, workspaceDiagnostics: false },
+            codeActionProvider: { codeActionKinds: ['quickfix'] },
           },
         },
       });
@@ -114,6 +116,34 @@ if (mode === 'wrapper') {
         jsonrpc: '2.0',
         id: message.id,
         result: { contents: 'mock hover' },
+      });
+      return;
+    }
+
+    if (message.method === 'textDocument/diagnostic' && message.id !== undefined) {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {
+          kind: 'full',
+          items: [
+            {
+              range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+              severity: 2,
+              message: `mock diagnostic (${mode})`,
+              source: 'mock',
+            },
+          ],
+        },
+      });
+      return;
+    }
+
+    if (message.method === 'textDocument/codeAction' && message.id !== undefined) {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: [{ title: `Mock fix (${mode})`, kind: 'quickfix', edit: { changes: {} } }],
       });
       return;
     }

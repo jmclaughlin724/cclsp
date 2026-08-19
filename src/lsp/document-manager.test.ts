@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { DocumentManager, getLanguageId } from './document-manager.js';
-import type { JsonRpcTransport } from './json-rpc.js';
+import { type TransportProcess, JsonRpcTransport } from './json-rpc.js';
 
 /** Write a file using Bun.write to avoid node:fs mock interference from other test files. */
 async function writeFile(path: string, content: string): Promise<void> {
@@ -12,26 +13,35 @@ async function writeFile(path: string, content: string): Promise<void> {
 
 let TEST_DIR: string;
 
-function createMockTransport(): JsonRpcTransport & {
-  sendNotification: ReturnType<typeof jest.fn>;
-} {
+function fakeProcess(): TransportProcess {
   return {
-    sendRequest: jest.fn(),
-    sendMessage: jest.fn(),
-    sendNotification: jest.fn(),
-    rejectAllPending: jest.fn(),
-  } as unknown as JsonRpcTransport & {
-    sendNotification: ReturnType<typeof jest.fn>;
+    stdout: {
+      on: (event, listener) => {
+        void event;
+        void listener;
+      },
+    },
+    stdin: { write: () => true },
   };
 }
 
+function createTestTransport(): {
+  transport: JsonRpcTransport;
+  sendNotificationSpy: ReturnType<typeof spyOn<JsonRpcTransport, 'sendNotification'>>;
+} {
+  const transport = new JsonRpcTransport(fakeProcess(), () => {});
+  const sendNotificationSpy = spyOn(transport, 'sendNotification').mockImplementation(() => {});
+  return { transport, sendNotificationSpy };
+}
+
 describe('DocumentManager', () => {
-  let transport: ReturnType<typeof createMockTransport>;
+  let transport: JsonRpcTransport;
+  let sendNotificationSpy: ReturnType<typeof createTestTransport>['sendNotificationSpy'];
   let manager: DocumentManager;
 
   beforeEach(() => {
     TEST_DIR = mkdtempSync(join(tmpdir(), 'cclsp-docmgr-test-'));
-    transport = createMockTransport();
+    ({ transport, sendNotificationSpy } = createTestTransport());
     manager = new DocumentManager(transport);
   });
 
@@ -47,8 +57,8 @@ describe('DocumentManager', () => {
       const result = await manager.ensureOpen(filePath);
 
       expect(result).toBe(true);
-      expect(transport.sendNotification).toHaveBeenCalledTimes(1);
-      expect(transport.sendNotification).toHaveBeenCalledWith('textDocument/didOpen', {
+      expect(sendNotificationSpy).toHaveBeenCalledTimes(1);
+      expect(sendNotificationSpy).toHaveBeenCalledWith('textDocument/didOpen', {
         textDocument: expect.objectContaining({
           languageId: 'typescript',
           version: 1,
@@ -65,7 +75,7 @@ describe('DocumentManager', () => {
       const result = await manager.ensureOpen(filePath);
 
       expect(result).toBe(false);
-      expect(transport.sendNotification).toHaveBeenCalledTimes(1);
+      expect(sendNotificationSpy).toHaveBeenCalledTimes(1);
     });
 
     it('throws when file does not exist', async () => {
@@ -83,7 +93,7 @@ describe('DocumentManager', () => {
       await manager.ensureOpen(filePath);
       manager.sendChange(filePath, 'const x = 2;');
 
-      expect(transport.sendNotification).toHaveBeenCalledWith('textDocument/didChange', {
+      expect(sendNotificationSpy).toHaveBeenCalledWith('textDocument/didChange', {
         textDocument: expect.objectContaining({
           version: 2,
         }),

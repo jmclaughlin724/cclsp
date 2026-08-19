@@ -14,16 +14,19 @@ We release patches for security vulnerabilities. Currently supported versions:
 We take the security of cclsp seriously. If you believe you have found a security vulnerability, please report it to us as described below.
 
 ### Please do NOT:
+
 - Open a public issue
 - Post about it on social media
 - Exploit the vulnerability
 
 ### Please DO:
+
 - Email us at [INSERT SECURITY EMAIL] with details
 - Include steps to reproduce if possible
 - Allow us reasonable time to respond and fix the issue
 
 ### What to expect:
+
 1. **Acknowledgment**: We'll acknowledge receipt within 48 hours
 2. **Assessment**: We'll assess the vulnerability and determine its impact
 3. **Fix**: We'll work on a fix and coordinate a release
@@ -48,6 +51,7 @@ cclsp spawns external LSP server processes based on configuration. Users should:
 ### MCP Protocol Security
 
 cclsp follows MCP protocol security best practices:
+
 - No arbitrary code execution without explicit configuration
 - Clear boundaries between tool capabilities
 - Transparent operation logging

@@ -1,6 +1,14 @@
 import { logger } from '../logger.js';
-import type { LSPClient } from '../lsp-client.js';
-import { formatLocations, resolvePath, textResult, withWarning } from './helpers.js';
+import {
+  formatLocations,
+  optionalBoolean,
+  optionalString,
+  requireNumber,
+  requireString,
+  resolvePath,
+  textResult,
+  withWarning,
+} from './helpers.js';
 import type { ToolDefinition } from './registry.js';
 
 export const findDefinitionTool: ToolDefinition = {
@@ -26,11 +34,9 @@ export const findDefinitionTool: ToolDefinition = {
     required: ['file_path', 'symbol_name'],
   },
   handler: async (args, client) => {
-    const { file_path, symbol_name, symbol_kind } = args as {
-      file_path: string;
-      symbol_name: string;
-      symbol_kind?: string;
-    };
+    const file_path = requireString(args, 'file_path');
+    const symbol_name = requireString(args, 'symbol_name');
+    const symbol_kind = optionalString(args, 'symbol_kind');
     const absolutePath = resolvePath(file_path);
 
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
@@ -111,17 +117,10 @@ export const findReferencesTool: ToolDefinition = {
     required: ['file_path', 'symbol_name'],
   },
   handler: async (args, client) => {
-    const {
-      file_path,
-      symbol_name,
-      symbol_kind,
-      include_declaration = true,
-    } = args as {
-      file_path: string;
-      symbol_name: string;
-      symbol_kind?: string;
-      include_declaration?: boolean;
-    };
+    const file_path = requireString(args, 'file_path');
+    const symbol_name = requireString(args, 'symbol_name');
+    const symbol_kind = optionalString(args, 'symbol_kind');
+    const include_declaration = optionalBoolean(args, 'include_declaration') ?? true;
     const absolutePath = resolvePath(file_path);
 
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
@@ -151,9 +150,7 @@ export const findReferencesTool: ToolDefinition = {
             `Results for ${match.name} (${client.symbolKindToString(match.kind)}) at ${file_path}:${match.position.line + 1}:${match.position.character + 1}:\n${locationResults}`
           );
         }
-      } catch (_error) {
-        // Continue trying other symbols if one fails
-      }
+      } catch {}
     }
 
     if (results.length === 0) {
@@ -192,11 +189,9 @@ export const findImplementationTool: ToolDefinition = {
     required: ['file_path', 'line', 'character'],
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args as {
-      file_path: string;
-      line: number;
-      character: number;
-    };
+    const file_path = requireString(args, 'file_path');
+    const line = requireNumber(args, 'line');
+    const character = requireNumber(args, 'character');
     const absolutePath = resolvePath(file_path);
 
     try {

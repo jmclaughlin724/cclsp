@@ -1,6 +1,14 @@
 import { applyWorkspaceEdit } from '../file-editor.js';
 import { uriToPath } from '../utils.js';
-import { resolvePath, textResult, withWarning } from './helpers.js';
+import {
+  optionalBoolean,
+  optionalString,
+  requireNumber,
+  requireString,
+  resolvePath,
+  textResult,
+  withWarning,
+} from './helpers.js';
 import type { ToolDefinition } from './registry.js';
 
 export const renameSymbolTool: ToolDefinition = {
@@ -34,19 +42,11 @@ export const renameSymbolTool: ToolDefinition = {
     required: ['file_path', 'symbol_name', 'new_name'],
   },
   handler: async (args, client) => {
-    const {
-      file_path,
-      symbol_name,
-      symbol_kind,
-      new_name,
-      dry_run = false,
-    } = args as {
-      file_path: string;
-      symbol_name: string;
-      symbol_kind?: string;
-      new_name: string;
-      dry_run?: boolean;
-    };
+    const file_path = requireString(args, 'file_path');
+    const symbol_name = requireString(args, 'symbol_name');
+    const symbol_kind = optionalString(args, 'symbol_kind');
+    const new_name = requireString(args, 'new_name');
+    const dry_run = optionalBoolean(args, 'dry_run') ?? false;
     const absolutePath = resolvePath(file_path);
 
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
@@ -77,7 +77,6 @@ export const renameSymbolTool: ToolDefinition = {
       );
     }
 
-    // Single match - proceed with rename
     const match = symbolMatches[0];
     if (!match) {
       throw new Error('Unexpected error: no match found');
@@ -98,7 +97,6 @@ export const renameSymbolTool: ToolDefinition = {
           }
         }
 
-        // Apply changes if not in dry run mode
         if (!dry_run) {
           const editResult = await applyWorkspaceEdit(workspaceEdit, { lspClient: client });
 
@@ -113,7 +111,7 @@ export const renameSymbolTool: ToolDefinition = {
             )
           );
         }
-        // Dry run mode - show preview
+
         return textResult(
           withWarning(
             warning,
@@ -166,19 +164,11 @@ export const renameSymbolStrictTool: ToolDefinition = {
     required: ['file_path', 'line', 'character', 'new_name'],
   },
   handler: async (args, client) => {
-    const {
-      file_path,
-      line,
-      character,
-      new_name,
-      dry_run = false,
-    } = args as {
-      file_path: string;
-      line: number;
-      character: number;
-      new_name: string;
-      dry_run?: boolean;
-    };
+    const file_path = requireString(args, 'file_path');
+    const line = requireNumber(args, 'line');
+    const character = requireNumber(args, 'character');
+    const new_name = requireString(args, 'new_name');
+    const dry_run = optionalBoolean(args, 'dry_run') ?? false;
     const absolutePath = resolvePath(file_path);
 
     try {
@@ -201,7 +191,6 @@ export const renameSymbolStrictTool: ToolDefinition = {
           }
         }
 
-        // Apply changes if not in dry run mode
         if (!dry_run) {
           const editResult = await applyWorkspaceEdit(workspaceEdit, { lspClient: client });
 
@@ -213,7 +202,7 @@ export const renameSymbolStrictTool: ToolDefinition = {
             `Successfully renamed symbol at line ${line}, character ${character} to "${new_name}".\n\nModified files:\n${editResult.filesModified.map((f) => `- ${f}`).join('\n')}`
           );
         }
-        // Dry run mode - show preview
+
         return textResult(
           `[DRY RUN] Would rename symbol at line ${line}, character ${character} to "${new_name}":\n${changes.join('\n')}`
         );

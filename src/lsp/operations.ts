@@ -1,23 +1,167 @@
 import { readFileSync } from 'node:fs';
+
 import { logger } from '../logger.js';
-import { pathToUri, uriToPath } from '../utils.js';
+import { isRecord, pathToUri } from '../utils.js';
 import type {
   CallHierarchyIncomingCall,
   CallHierarchyItem,
   CallHierarchyOutgoingCall,
+  CodeAction,
+  Command,
+  CompletionItem,
+  DecodedSemanticToken,
   Diagnostic,
-  DocumentDiagnosticReport,
   DocumentSymbol,
+  InlayHint,
   LSPLocation,
   Location,
   Position,
+  Range,
+  SemanticTokens,
+  SemanticTokensLegend,
   ServerState,
+  SignatureHelp,
   SymbolInformation,
   SymbolMatch,
+  TextEdit,
+  TypeHierarchyItem,
 } from './types.js';
 import { SymbolKind } from './types.js';
 
-// --- Symbol Utilities ---
+function hasStringLabel(value: unknown): value is CompletionItem {
+  return isRecord(value) && typeof value.label === 'string';
+}
+
+async function prepareOp(
+  serverState: ServerState,
+  method: string,
+  filePath?: string
+): Promise<number> {
+  await serverState.initializationPromise;
+  if (filePath !== undefined) {
+    await serverState.documentManager.ensureOpen(filePath);
+  }
+  return serverState.adapter?.getTimeout?.(method) ?? 30000;
+}
+
+function isLocation(value: unknown): value is Location {
+  return isRecord(value) && typeof value.uri === 'string' && isRecord(value.range);
+}
+
+function isTextEdit(value: unknown): value is TextEdit {
+  return isRecord(value) && isRecord(value.range) && typeof value.newText === 'string';
+}
+
+function isSymbolInformationLike(value: unknown): value is SymbolInformation {
+  return isRecord(value) && typeof value.name === 'string' && isRecord(value.location);
+}
+
+function isCallHierarchyItemLike(value: unknown): value is CallHierarchyItem {
+  return isRecord(value) && typeof value.name === 'string' && typeof value.uri === 'string';
+}
+
+function isIncomingCall(value: unknown): value is CallHierarchyIncomingCall {
+  return isRecord(value) && isRecord(value.from);
+}
+
+function isOutgoingCall(value: unknown): value is CallHierarchyOutgoingCall {
+  return isRecord(value) && isRecord(value.to);
+}
+
+function isDiagnostic(value: unknown): value is Diagnostic {
+  return isRecord(value) && isRecord(value.range) && typeof value.message === 'string';
+}
+
+type HoverResult = {
+  contents: string | { kind: string; value: string };
+  range?: { start: Position; end: Position };
+};
+
+function isHoverResult(value: unknown): value is HoverResult {
+  return isRecord(value) && 'contents' in value;
+}
+
+function parseChangesRecord(value: unknown): Record<string, TextEdit[]> {
+  const out: Record<string, TextEdit[]> = {};
+  if (!isRecord(value)) {
+    return out;
+  }
+  for (const [uri, edits] of Object.entries(value)) {
+    out[uri] = Array.isArray(edits) ? edits.filter(isTextEdit) : [];
+  }
+  return out;
+}
+
+function parseDocumentChanges(value: unknown): Record<string, TextEdit[]> {
+  const changes: Record<string, TextEdit[]> = {};
+  if (!Array.isArray(value)) {
+    return changes;
+  }
+  for (const change of value) {
+    if (
+      isRecord(change) &&
+      isRecord(change.textDocument) &&
+      typeof change.textDocument.uri === 'string' &&
+      Array.isArray(change.edits)
+    ) {
+      const uri = change.textDocument.uri;
+      const edits = change.edits.filter(isTextEdit);
+      changes[uri] = [...(changes[uri] ?? []), ...edits];
+    }
+  }
+  return changes;
+}
+
+function hasStringTitle(value: unknown): boolean {
+  return isRecord(value) && typeof value.title === 'string';
+}
+
+export function parseCompletionItems(result: unknown): CompletionItem[] {
+  if (Array.isArray(result)) {
+    return result.filter(hasStringLabel);
+  }
+  if (isRecord(result) && Array.isArray(result.items)) {
+    return result.items.filter(hasStringLabel);
+  }
+  return [];
+}
+
+function isSignatureHelpResult(result: unknown): result is SignatureHelp {
+  return isRecord(result) && Array.isArray(result.signatures);
+}
+
+function isCodeActionOrCommand(value: unknown): value is Command | CodeAction {
+  return hasStringTitle(value);
+}
+
+function isCodeActionResult(result: unknown): result is CodeAction {
+  return hasStringTitle(result);
+}
+
+function parseInlayHintList(result: unknown): InlayHint[] {
+  if (!Array.isArray(result)) {
+    return [];
+  }
+  return result.filter((entry): entry is InlayHint => isRecord(entry) && isRecord(entry.position));
+}
+
+function isSemanticTokensResult(result: unknown): result is SemanticTokens {
+  return isRecord(result) && Array.isArray(result.data);
+}
+
+function parseTypeHierarchyItems(result: unknown): TypeHierarchyItem[] {
+  if (!Array.isArray(result)) {
+    return [];
+  }
+  return result.filter(
+    (entry): entry is TypeHierarchyItem =>
+      isRecord(entry) && typeof entry.name === 'string' && typeof entry.uri === 'string'
+  );
+}
+
+function getErrorCode(error: unknown): number | undefined {
+  return isRecord(error) && typeof error.code === 'number' ? error.code : undefined;
+}
 
 export function symbolKindToString(kind: SymbolKind): string {
   const kindMap: Record<SymbolKind, string> = {
@@ -125,12 +269,11 @@ export function flattenDocumentSymbols(symbols: DocumentSymbol[]): DocumentSymbo
   return flattened;
 }
 
-export function isDocumentSymbolArray(
-  symbols: DocumentSymbol[] | SymbolInformation[]
-): symbols is DocumentSymbol[] {
+export function isDocumentSymbolArray(symbols: unknown): symbols is DocumentSymbol[] {
+  if (!Array.isArray(symbols)) return false;
   if (symbols.length === 0) return true;
   const firstSymbol = symbols[0];
-  if (!firstSymbol) return true;
+  if (!isRecord(firstSymbol)) return false;
   return 'range' in firstSymbol && 'selectionRange' in firstSymbol;
 }
 
@@ -185,8 +328,6 @@ export function findSymbolPositionInFile(filePath: string, symbol: SymbolInforma
   }
 }
 
-// --- LSP Operations ---
-
 export async function findDefinition(
   serverState: ServerState,
   filePath: string,
@@ -195,8 +336,6 @@ export async function findDefinition(
   logger.debug(
     `[DEBUG findDefinition] Requesting definition for ${filePath} at ${position.line}:${position.character}\n`
   );
-
-  await serverState.initializationPromise;
 
   const wasJustOpened = await serverState.documentManager.ensureOpen(filePath);
   if (wasJustOpened) {
@@ -208,7 +347,7 @@ export async function findDefinition(
 
   logger.debug('[DEBUG findDefinition] Sending textDocument/definition request\n');
   const method = 'textDocument/definition';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(
     method,
     {
@@ -229,17 +368,16 @@ export async function findDefinition(
         `[DEBUG findDefinition] First location: ${JSON.stringify(result[0], null, 2)}\n`
       );
     }
-    return result.map((loc: LSPLocation) => ({
+    return result.filter(isLocation).map((loc) => ({
       uri: loc.uri,
       range: loc.range,
     }));
   }
-  if (result && typeof result === 'object' && 'uri' in result) {
+  if (isLocation(result)) {
     logger.debug(
       `[DEBUG findDefinition] Single location result: ${JSON.stringify(result, null, 2)}\n`
     );
-    const location = result as LSPLocation;
-    return [{ uri: location.uri, range: location.range }];
+    return [{ uri: result.uri, range: result.range }];
   }
 
   logger.debug('[DEBUG findDefinition] No definition found or unexpected result format\n');
@@ -256,8 +394,6 @@ export async function findReferences(
     `[DEBUG] findReferences for ${filePath} at ${position.line}:${position.character}, includeDeclaration: ${includeDeclaration}\n`
   );
 
-  await serverState.initializationPromise;
-
   const wasJustOpened = await serverState.documentManager.ensureOpen(filePath);
   if (wasJustOpened) {
     logger.debug(
@@ -267,7 +403,7 @@ export async function findReferences(
   }
 
   const method = 'textDocument/references';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(
     method,
     {
@@ -312,12 +448,9 @@ export async function renameSymbol(
     `[DEBUG renameSymbol] Requesting rename for ${filePath} at ${position.line}:${position.character} to "${newName}"\n`
   );
 
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
-
   logger.debug('[DEBUG renameSymbol] Sending textDocument/rename request\n');
   const method = 'textDocument/rename';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(
     method,
     {
@@ -332,53 +465,12 @@ export async function renameSymbol(
     `[DEBUG renameSymbol] Result type: ${typeof result}, hasChanges: ${result && typeof result === 'object' && 'changes' in result}, hasDocumentChanges: ${result && typeof result === 'object' && 'documentChanges' in result}\n`
   );
 
-  if (result && typeof result === 'object') {
-    if ('changes' in result) {
-      const workspaceEdit = result as {
-        changes: Record<
-          string,
-          Array<{ range: { start: Position; end: Position }; newText: string }>
-        >;
-      };
-      const changeCount = Object.keys(workspaceEdit.changes || {}).length;
-      logger.debug(`[DEBUG renameSymbol] WorkspaceEdit has changes for ${changeCount} files\n`);
-      return workspaceEdit;
+  if (isRecord(result)) {
+    if (result.changes !== undefined) {
+      return { changes: parseChangesRecord(result.changes) };
     }
-
-    if ('documentChanges' in result) {
-      const workspaceEdit = result as {
-        documentChanges?: Array<{
-          textDocument: { uri: string; version?: number };
-          edits: Array<{
-            range: { start: Position; end: Position };
-            newText: string;
-          }>;
-        }>;
-      };
-
-      logger.debug(
-        `[DEBUG renameSymbol] WorkspaceEdit has documentChanges with ${workspaceEdit.documentChanges?.length || 0} entries\n`
-      );
-
-      const changes: Record<
-        string,
-        Array<{ range: { start: Position; end: Position }; newText: string }>
-      > = {};
-
-      if (workspaceEdit.documentChanges) {
-        for (const change of workspaceEdit.documentChanges) {
-          if (change.textDocument && change.edits) {
-            const uri = change.textDocument.uri;
-            if (!changes[uri]) {
-              changes[uri] = [];
-            }
-            changes[uri].push(...change.edits);
-            logger.debug(`[DEBUG renameSymbol] Added ${change.edits.length} edits for ${uri}\n`);
-          }
-        }
-      }
-
-      return { changes };
+    if (result.documentChanges !== undefined && Array.isArray(result.documentChanges)) {
+      return { changes: parseDocumentChanges(result.documentChanges) };
     }
   }
 
@@ -392,11 +484,8 @@ export async function getDocumentSymbols(
 ): Promise<DocumentSymbol[] | SymbolInformation[]> {
   logger.debug(`[DEBUG] Requesting documentSymbol for: ${filePath}\n`);
 
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
-
   const method = 'textDocument/documentSymbol';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
 
   const result = await serverState.transport.sendRequest(
     method,
@@ -418,8 +507,11 @@ export async function getDocumentSymbols(
     logger.debug(`[DEBUG] documentSymbol returned unexpected result: ${JSON.stringify(result)}\n`);
   }
 
+  if (isDocumentSymbolArray(result)) {
+    return result;
+  }
   if (Array.isArray(result)) {
-    return result as DocumentSymbol[] | SymbolInformation[];
+    return result.filter(isSymbolInformationLike);
   }
 
   return [];
@@ -593,16 +685,14 @@ export async function getDiagnostics(
       `[DEBUG getDiagnostics] Result type: ${typeof result}, has kind: ${result && typeof result === 'object' && 'kind' in result}\n`
     );
 
-    if (result && typeof result === 'object' && 'kind' in result) {
-      const report = result as DocumentDiagnosticReport;
-
-      if (report.kind === 'full' && report.items) {
+    if (isRecord(result) && typeof result.kind === 'string') {
+      if (result.kind === 'full' && Array.isArray(result.items)) {
         logger.debug(
-          `[DEBUG getDiagnostics] Full report with ${report.items.length} diagnostics\n`
+          `[DEBUG getDiagnostics] Full report with ${result.items.length} diagnostics\n`
         );
-        return report.items;
+        return result.items.filter(isDiagnostic);
       }
-      if (report.kind === 'unchanged') {
+      if (result.kind === 'unchanged') {
         logger.debug('[DEBUG getDiagnostics] Unchanged report (no new diagnostics)\n');
         return [];
       }
@@ -671,12 +761,10 @@ export async function hover(
     `[DEBUG hover] Requesting hover for ${filePath} at ${position.line}:${position.character}\n`
   );
 
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
-
   const method = 'textDocument/hover';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
-  const result = await serverState.transport.sendRequest(
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(
+    serverState,
     method,
     {
       textDocument: { uri: pathToUri(filePath) },
@@ -685,11 +773,8 @@ export async function hover(
     timeout
   );
 
-  if (result && typeof result === 'object' && 'contents' in result) {
-    return result as {
-      contents: string | { kind: string; value: string };
-      range?: { start: Position; end: Position };
-    };
+  if (isHoverResult(result)) {
+    return result;
   }
 
   return null;
@@ -701,14 +786,12 @@ export async function workspaceSymbol(
 ): Promise<SymbolInformation[]> {
   logger.debug(`[DEBUG workspaceSymbol] Searching for "${query}"\n`);
 
-  await serverState.initializationPromise;
-
   const method = 'workspace/symbol';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, { query }, timeout);
 
   if (Array.isArray(result)) {
-    return result as SymbolInformation[];
+    return result.filter(isSymbolInformationLike);
   }
 
   return [];
@@ -723,11 +806,8 @@ export async function findImplementation(
     `[DEBUG findImplementation] Requesting implementation for ${filePath} at ${position.line}:${position.character}\n`
   );
 
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
-
   const method = 'textDocument/implementation';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(
     method,
     {
@@ -738,14 +818,13 @@ export async function findImplementation(
   );
 
   if (Array.isArray(result)) {
-    return result.map((loc: LSPLocation) => ({
+    return result.filter(isLocation).map((loc) => ({
       uri: loc.uri,
       range: loc.range,
     }));
   }
-  if (result && typeof result === 'object' && 'uri' in result) {
-    const location = result as LSPLocation;
-    return [{ uri: location.uri, range: location.range }];
+  if (isLocation(result)) {
+    return [{ uri: result.uri, range: result.range }];
   }
 
   return [];
@@ -760,11 +839,8 @@ export async function prepareCallHierarchy(
     `[DEBUG prepareCallHierarchy] Requesting call hierarchy for ${filePath} at ${position.line}:${position.character}\n`
   );
 
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
-
   const method = 'textDocument/prepareCallHierarchy';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(
     method,
     {
@@ -775,7 +851,7 @@ export async function prepareCallHierarchy(
   );
 
   if (Array.isArray(result)) {
-    return result as CallHierarchyItem[];
+    return result.filter(isCallHierarchyItemLike);
   }
 
   return [];
@@ -787,14 +863,12 @@ export async function incomingCalls(
 ): Promise<CallHierarchyIncomingCall[]> {
   logger.debug(`[DEBUG incomingCalls] Requesting incoming calls for ${item.name}\n`);
 
-  await serverState.initializationPromise;
-
   const method = 'callHierarchy/incomingCalls';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, { item }, timeout);
 
   if (Array.isArray(result)) {
-    return result as CallHierarchyIncomingCall[];
+    return result.filter(isIncomingCall);
   }
 
   return [];
@@ -806,15 +880,305 @@ export async function outgoingCalls(
 ): Promise<CallHierarchyOutgoingCall[]> {
   logger.debug(`[DEBUG outgoingCalls] Requesting outgoing calls for ${item.name}\n`);
 
-  await serverState.initializationPromise;
-
   const method = 'callHierarchy/outgoingCalls';
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, { item }, timeout);
 
   if (Array.isArray(result)) {
-    return result as CallHierarchyOutgoingCall[];
+    return result.filter(isOutgoingCall);
   }
 
+  return [];
+}
+
+export async function sendRequestWithRetry(
+  serverState: ServerState,
+  method: string,
+  params: unknown,
+  timeout: number
+): Promise<unknown> {
+  try {
+    return await serverState.transport.sendRequest(method, params, timeout);
+  } catch (error) {
+    const code = getErrorCode(error);
+    const message = error instanceof Error ? error.message.toLowerCase() : '';
+    const contentModified = code === -32801 || message.includes('content modified');
+    if (!contentModified) {
+      throw error;
+    }
+    logger.debug(
+      `[DEBUG sendRequestWithRetry] Retrying ${method} after content-modified cancellation\n`
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return serverState.transport.sendRequest(method, params, timeout);
+  }
+}
+
+export async function getCompletions(
+  serverState: ServerState,
+  filePath: string,
+  position: Position
+): Promise<CompletionItem[]> {
+  logger.debug(
+    `[DEBUG getCompletions] Requesting completions for ${filePath} at ${position.line}:${position.character}\n`
+  );
+
+  const method = 'textDocument/completion';
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(
+    serverState,
+    method,
+    {
+      textDocument: { uri: pathToUri(filePath) },
+      position,
+    },
+    timeout
+  );
+
+  return parseCompletionItems(result);
+}
+
+export async function getSignatureHelp(
+  serverState: ServerState,
+  filePath: string,
+  position: Position
+): Promise<SignatureHelp | null> {
+  logger.debug(
+    `[DEBUG getSignatureHelp] Requesting signature help for ${filePath} at ${position.line}:${position.character}\n`
+  );
+
+  const method = 'textDocument/signatureHelp';
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(
+    serverState,
+    method,
+    {
+      textDocument: { uri: pathToUri(filePath) },
+      position,
+    },
+    timeout
+  );
+
+  if (isSignatureHelpResult(result)) {
+    return result;
+  }
+  return null;
+}
+
+export async function getCodeActions(
+  serverState: ServerState,
+  filePath: string,
+  range: Range
+): Promise<Array<Command | CodeAction>> {
+  logger.debug(
+    `[DEBUG getCodeActions] Requesting code actions for ${filePath} at ${range.start.line}:${range.start.character}\n`
+  );
+
+  const uri = pathToUri(filePath);
+
+  const allDiagnostics = await getDiagnostics(serverState, filePath);
+  const diagnostics = allDiagnostics.filter((diagnostic) => {
+    const { start, end } = diagnostic.range;
+    return (
+      start.line <= range.end.line &&
+      end.line >= range.start.line &&
+      (end.line > range.start.line || end.character >= range.start.character) &&
+      (start.line < range.end.line || start.character <= range.end.character)
+    );
+  });
+
+  const method = 'textDocument/codeAction';
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(
+    serverState,
+    method,
+    {
+      textDocument: { uri },
+      range,
+      context: { diagnostics },
+    },
+    timeout
+  );
+
+  if (Array.isArray(result)) {
+    return result.filter(isCodeActionOrCommand);
+  }
+  return [];
+}
+
+export async function resolveCodeAction(
+  serverState: ServerState,
+  action: CodeAction
+): Promise<CodeAction> {
+  logger.debug(`[DEBUG resolveCodeAction] Resolving code action "${action.title}"\n`);
+
+  const method = 'codeAction/resolve';
+  const timeout = await prepareOp(serverState, method);
+  const result = await sendRequestWithRetry(serverState, method, action, timeout);
+
+  if (isCodeActionResult(result)) {
+    return result;
+  }
+  return action;
+}
+
+export async function executeCommand(
+  serverState: ServerState,
+  command: string,
+  args?: unknown[]
+): Promise<unknown> {
+  logger.debug(`[DEBUG executeCommand] Executing "${command}"\n`);
+
+  if (serverState.adapter?.isCommandAllowed) {
+    if (!serverState.adapter.isCommandAllowed(command)) {
+      throw new Error(`Command "${command}" is not allowed for this server`);
+    }
+  }
+
+  const method = 'workspace/executeCommand';
+  const timeout = await prepareOp(serverState, method);
+  return serverState.transport.sendRequest(method, { command, arguments: args }, timeout);
+}
+
+export async function getInlayHints(
+  serverState: ServerState,
+  filePath: string,
+  range: Range
+): Promise<InlayHint[]> {
+  logger.debug(`[DEBUG getInlayHints] Requesting inlay hints for ${filePath}\n`);
+
+  const method = 'textDocument/inlayHint';
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(
+    serverState,
+    method,
+    {
+      textDocument: { uri: pathToUri(filePath) },
+      range,
+    },
+    timeout
+  );
+
+  if (Array.isArray(result)) {
+    return parseInlayHintList(result);
+  }
+  return [];
+}
+
+export async function getSemanticTokens(
+  serverState: ServerState,
+  filePath: string,
+  range?: Range
+): Promise<SemanticTokens | null> {
+  logger.debug(
+    `[DEBUG getSemanticTokens] Requesting semantic tokens for ${filePath}${range ? ' (range)' : ' (full)'}\n`
+  );
+
+  const method = range ? 'textDocument/semanticTokens/range' : 'textDocument/semanticTokens/full';
+  const timeout = await prepareOp(serverState, method, filePath);
+  const params: Record<string, unknown> = { textDocument: { uri: pathToUri(filePath) } };
+  if (range) {
+    params.range = range;
+  }
+  const result = await sendRequestWithRetry(serverState, method, params, timeout);
+
+  if (isSemanticTokensResult(result)) {
+    return result;
+  }
+  return null;
+}
+
+export function decodeSemanticTokens(
+  data: number[],
+  legend: SemanticTokensLegend
+): DecodedSemanticToken[] {
+  const tokens: DecodedSemanticToken[] = [];
+  let line = 0;
+  let character = 0;
+
+  for (let i = 0; i + 4 < data.length; i += 5) {
+    const deltaLine = data[i] ?? 0;
+    const deltaStart = data[i + 1] ?? 0;
+    const length = data[i + 2] ?? 0;
+    const typeIndex = data[i + 3] ?? 0;
+    const modifierBitset = data[i + 4] ?? 0;
+
+    line += deltaLine;
+    character = deltaLine === 0 ? character + deltaStart : deltaStart;
+
+    const modifiers: string[] = [];
+    for (let bit = 0; bit < legend.tokenModifiers.length; bit++) {
+      if ((modifierBitset & (1 << bit)) !== 0) {
+        const modifier = legend.tokenModifiers[bit];
+        if (modifier) {
+          modifiers.push(modifier);
+        }
+      }
+    }
+
+    tokens.push({
+      line,
+      character,
+      length,
+      type: legend.tokenTypes[typeIndex] ?? `unknown(${typeIndex})`,
+      modifiers,
+    });
+  }
+
+  return tokens;
+}
+
+export async function prepareTypeHierarchy(
+  serverState: ServerState,
+  filePath: string,
+  position: Position
+): Promise<TypeHierarchyItem[]> {
+  logger.debug(
+    `[DEBUG prepareTypeHierarchy] Requesting type hierarchy for ${filePath} at ${position.line}:${position.character}\n`
+  );
+
+  const method = 'textDocument/prepareTypeHierarchy';
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(
+    serverState,
+    method,
+    {
+      textDocument: { uri: pathToUri(filePath) },
+      position,
+    },
+    timeout
+  );
+
+  if (Array.isArray(result)) {
+    return parseTypeHierarchyItems(result);
+  }
+  return [];
+}
+
+export async function typeHierarchySupertypes(
+  serverState: ServerState,
+  item: TypeHierarchyItem
+): Promise<TypeHierarchyItem[]> {
+  const method = 'typeHierarchy/supertypes';
+  const timeout = await prepareOp(serverState, method);
+  const result = await sendRequestWithRetry(serverState, method, { item }, timeout);
+
+  if (Array.isArray(result)) {
+    return parseTypeHierarchyItems(result);
+  }
+  return [];
+}
+
+export async function typeHierarchySubtypes(
+  serverState: ServerState,
+  item: TypeHierarchyItem
+): Promise<TypeHierarchyItem[]> {
+  const method = 'typeHierarchy/subtypes';
+  const timeout = await prepareOp(serverState, method);
+  const result = await sendRequestWithRetry(serverState, method, { item }, timeout);
+
+  if (Array.isArray(result)) {
+    return parseTypeHierarchyItems(result);
+  }
   return [];
 }

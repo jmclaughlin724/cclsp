@@ -1,5 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+
 import { logger } from '../logger.js';
+import { isRecord } from '../utils.js';
 
 const GRACEFUL_REQUEST_TIMEOUT_MS = 750;
 const GRACEFUL_EXIT_TIMEOUT_MS = 250;
@@ -19,12 +21,20 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function errorCode(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = error.code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
+}
+
 function isPosixProcessGroupAlive(processId: number): boolean {
   try {
     process.kill(-processId, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    return errorCode(error) !== 'ESRCH';
   }
 }
 
@@ -133,10 +143,10 @@ function parseWindowsProcessSnapshot(output: string): WindowsProcessIdentity[] |
     const processes: WindowsProcessIdentity[] = [];
 
     for (const value of values) {
-      if (typeof value !== 'object' || value === null) {
+      if (!isRecord(value)) {
         continue;
       }
-      const record = value as Record<string, unknown>;
+      const record = value;
       if (
         typeof record.processId === 'number' &&
         typeof record.parentProcessId === 'number' &&
@@ -271,7 +281,7 @@ async function signalProcessTree(
   try {
     process.kill(-processId, signal);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+    if (errorCode(error) !== 'ESRCH') {
       throw error;
     }
   }
@@ -281,10 +291,6 @@ async function runGracefulShutdown(shutdown: () => Promise<void>): Promise<void>
   await Promise.race([shutdown(), delay(GRACEFUL_REQUEST_TIMEOUT_MS)]);
 }
 
-/**
- * Stops a spawned language server and every descendant created by command
- * wrappers such as npx, pnpm, or uv.
- */
 export async function terminateProcessTree(
   childProcess: ChildProcess,
   gracefulShutdown: () => Promise<void>,
@@ -303,9 +309,7 @@ export async function terminateProcessTree(
 
   try {
     await runGracefulShutdown(gracefulShutdown);
-  } catch {
-    // A server that does not implement LSP shutdown still needs forced cleanup.
-  }
+  } catch {}
 
   const rootProcess = windowsProcessSnapshot?.find(
     (windowsProcess) => windowsProcess.processId === processId
@@ -318,7 +322,6 @@ export async function terminateProcessTree(
   try {
     gracefulExit();
   } catch {
-    // A closed transport must not skip process-tree cleanup.
   } finally {
     childProcess.stdin?.end();
   }

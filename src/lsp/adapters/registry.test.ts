@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+
 import { adapterRegistry } from './registry.js';
 
 describe('AdapterRegistry', () => {
@@ -26,10 +27,29 @@ describe('AdapterRegistry', () => {
     it('should return undefined for unknown server', () => {
       const adapter = adapterRegistry.getAdapter({
         extensions: ['ts'],
-        command: ['typescript-language-server', '--stdio'],
+        command: ['some-unknown-langserver', '--stdio'],
       });
 
       expect(adapter).toBeUndefined();
+    });
+
+    it('should return PglsAdapter for postgres-language-server', () => {
+      const adapter = adapterRegistry.getAdapter({
+        extensions: ['sql'],
+        command: ['postgres-language-server', 'lsp-proxy'],
+      });
+
+      expect(adapter).toBeDefined();
+      expect(adapter?.name).toBe('pgls');
+    });
+
+    it('should match typescript-language-server', () => {
+      const adapter = adapterRegistry.getAdapter({
+        extensions: ['ts'],
+        command: ['typescript-language-server', '--stdio'],
+      });
+
+      expect(adapter?.name).toBe('typescript-language-server');
     });
 
     it('should return undefined for pylsp', () => {
@@ -42,8 +62,6 @@ describe('AdapterRegistry', () => {
     });
 
     it('should match first adapter when multiple adapters could match', () => {
-      // If we had two adapters that could match the same server,
-      // the first one registered should win
       const adapter = adapterRegistry.getAdapter({
         extensions: ['vue'],
         command: ['vue-language-server', '--stdio'],

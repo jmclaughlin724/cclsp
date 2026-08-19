@@ -9,7 +9,6 @@ index.ts
 node_modules/
 bun.lock
 tsconfig.json
-biome.json
 
 # Test files
 test_*
