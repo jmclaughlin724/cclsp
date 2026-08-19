@@ -1,27 +1,13 @@
 {
   "servers": [
     {
-      "extensions": [
-        "js",
-        "ts",
-        "jsx",
-        "tsx"
-      ],
-      "command": [
-        "npx",
-        "--",
-        "typescript-language-server",
-        "--stdio"
-      ],
+      "extensions": ["js", "ts", "jsx", "tsx"],
+      "command": ["npx", "--", "typescript-language-server", "--stdio"],
       "rootDir": "."
     },
     {
-      "extensions": [
-        "go"
-      ],
-      "command": [
-        "gopls"
-      ],
+      "extensions": ["go"],
+      "command": ["gopls"],
       "rootDir": "."
     }
   ]

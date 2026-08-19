@@ -1,27 +1,17 @@
 import { beforeEach, describe, expect, it, jest } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { LSPClient } from './lsp-client.js';
+
 import { findDefinitionTool, findReferencesTool } from './tools/navigation.js';
 import { renameSymbolTool } from './tools/refactoring.js';
+import { makeToolClient } from './tools/registry.js';
 import { pathToUri, uriToPath } from './utils.js';
 
-// Platform-neutral absolute paths for test fixtures
 const SRC_IMPL = join(tmpdir(), 'src', 'impl.ts');
 const SRC_CLASSES = join(tmpdir(), 'src', 'classes.ts');
 const SRC_TEST = join(tmpdir(), 'src', 'test.ts');
 const SRC_OTHER = join(tmpdir(), 'src', 'other.ts');
-
-type MockLSPClient = {
-  findSymbolsByName: ReturnType<typeof jest.fn>;
-  findDefinition: ReturnType<typeof jest.fn>;
-  findReferences: ReturnType<typeof jest.fn>;
-  renameSymbol: ReturnType<typeof jest.fn>;
-  symbolKindToString: ReturnType<typeof jest.fn>;
-  syncFileContent: ReturnType<typeof jest.fn>;
-};
-
-function createMockClient(): MockLSPClient {
+function createMockClient() {
   return {
     findSymbolsByName: jest.fn(),
     findDefinition: jest.fn(),
@@ -40,12 +30,8 @@ function createMockClient(): MockLSPClient {
   };
 }
 
-function asClient(mock: MockLSPClient): LSPClient {
-  return mock as unknown as LSPClient;
-}
-
 describe('MCP Tool Handlers', () => {
-  let mockClient: MockLSPClient;
+  let mockClient: ReturnType<typeof createMockClient> = createMockClient();
 
   beforeEach(() => {
     mockClient = createMockClient();
@@ -79,7 +65,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findDefinitionTool.handler(
         { file_path: 'test.ts', symbol_name: 'testFunction' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain(`${uriToPath(pathToUri(SRC_IMPL))}:11:6`);
@@ -118,7 +104,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findDefinitionTool.handler(
         { file_path: 'test.ts', symbol_name: 'MyClass', symbol_kind: 'class' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('MyClass (class)');
@@ -134,7 +120,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findDefinitionTool.handler(
         { file_path: 'test.ts', symbol_name: 'nonExistent' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('No symbols found with name "nonExistent"');
@@ -146,7 +132,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findDefinitionTool.handler(
         { file_path: 'test.ts', symbol_name: 'test', symbol_kind: 'class' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain(
@@ -182,7 +168,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findDefinitionTool.handler(
         { file_path: 'test.ts', symbol_name: 'test', symbol_kind: 'class' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('No symbols found with kind "class"');
@@ -208,7 +194,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findDefinitionTool.handler(
         { file_path: 'test.ts', symbol_name: 'test' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('no definitions could be retrieved');
@@ -250,7 +236,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findReferencesTool.handler(
         { file_path: 'test.ts', symbol_name: 'myVar' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain(`${uriToPath(pathToUri(SRC_TEST))}:4:7`);
@@ -281,7 +267,7 @@ describe('MCP Tool Handlers', () => {
           symbol_name: 'myVar',
           include_declaration: false,
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(mockClient.findReferences).toHaveBeenCalledWith(
@@ -310,7 +296,7 @@ describe('MCP Tool Handlers', () => {
 
       await findReferencesTool.handler(
         { file_path: 'test.ts', symbol_name: 'myVar' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(mockClient.findReferences).toHaveBeenCalledWith(
@@ -325,7 +311,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await findReferencesTool.handler(
         { file_path: 'test.ts', symbol_name: 'nonExistent' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('No symbols found with name "nonExistent"');
@@ -370,7 +356,7 @@ describe('MCP Tool Handlers', () => {
           new_name: 'newName',
           dry_run: true,
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('[DRY RUN]');
@@ -404,7 +390,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await renameSymbolTool.handler(
         { file_path: 'test.ts', symbol_name: 'test', new_name: 'newTest' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('Multiple symbols found');
@@ -423,7 +409,7 @@ describe('MCP Tool Handlers', () => {
           symbol_name: 'nonExistent',
           new_name: 'newName',
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('No symbols found with name "nonExistent"');
@@ -454,7 +440,7 @@ describe('MCP Tool Handlers', () => {
           new_name: 'newTest',
           dry_run: true,
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('No rename edits available');
@@ -479,7 +465,7 @@ describe('MCP Tool Handlers', () => {
 
       const result = await renameSymbolTool.handler(
         { file_path: 'test.ts', symbol_name: 'test', new_name: 'newTest' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('Error renaming symbol: LSP error');
@@ -498,7 +484,7 @@ describe('MCP Tool Handlers', () => {
           symbol_kind: 'xyz',
           new_name: 'newTest',
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('Invalid symbol kind "xyz"');

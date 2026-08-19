@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdirSync, rmSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import {
   getRecommendedLanguageServers,
   loadGitignore,
@@ -15,29 +16,22 @@ const TEST_DIR = join(tmpdir(), 'file-scanner-test');
 
 describe('file-scanner', () => {
   beforeEach(() => {
-    // Clean up and create fresh test directory
     try {
       rmSync(TEST_DIR, { recursive: true, force: true });
-    } catch {
-      // Directory might not exist
-    }
+    } catch {}
     mkdirSync(TEST_DIR, { recursive: true });
   });
 
   afterEach(() => {
-    // Clean up after each test
     try {
       rmSync(TEST_DIR, { recursive: true, force: true });
-    } catch {
-      // Directory might not exist
-    }
+    } catch {}
   });
 
   describe('loadGitignore', () => {
     it('should load default ignore patterns', async () => {
       const ig = await loadGitignore(TEST_DIR);
 
-      // Test that default patterns are loaded
       expect(ig.ignores('node_modules')).toBe(true);
       expect(ig.ignores('dist')).toBe(true);
       expect(ig.ignores('.git')).toBe(true);
@@ -57,7 +51,6 @@ describe('file-scanner', () => {
     it('should handle missing .gitignore gracefully', async () => {
       const ig = await loadGitignore(TEST_DIR);
 
-      // Should still have default patterns
       expect(ig.ignores('node_modules')).toBe(true);
       expect(ig.ignores('regular_file.ts')).toBe(false);
     });
@@ -79,7 +72,6 @@ describe('file-scanner', () => {
     it('should respect gitignore patterns', async () => {
       await writeFile(join(TEST_DIR, '.gitignore'), 'ignored.ts\nignored_dir/\n');
 
-      // Create files - some should be ignored
       await writeFile(join(TEST_DIR, 'normal.ts'), 'console.log("normal");');
       await writeFile(join(TEST_DIR, 'ignored.ts'), 'console.log("ignored");');
 
@@ -89,32 +81,27 @@ describe('file-scanner', () => {
       const ig = await loadGitignore(TEST_DIR);
       const extensions = await scanDirectoryForExtensions(TEST_DIR, 3, ig);
 
-      // Should find TypeScript extension from normal.ts but not from ignored files
       expect(extensions.has('ts')).toBe(true);
-      expect(extensions.has('js')).toBe(false); // js file was in ignored directory
+      expect(extensions.has('js')).toBe(false);
     });
 
     it('should skip common ignore patterns by default', async () => {
-      // Create files in directories that should be ignored
       await mkdir(join(TEST_DIR, 'node_modules', 'pkg'), { recursive: true });
       await writeFile(join(TEST_DIR, 'node_modules', 'pkg', 'index.js'), 'module.exports = {};');
 
       await mkdir(join(TEST_DIR, 'dist'), { recursive: true });
       await writeFile(join(TEST_DIR, 'dist', 'build.js'), 'console.log("build");');
 
-      // Create a file that should be included
       await writeFile(join(TEST_DIR, 'src.ts'), 'console.log("source");');
 
       const ig = await loadGitignore(TEST_DIR);
       const extensions = await scanDirectoryForExtensions(TEST_DIR, 3, ig);
 
-      // Should only find TypeScript, not JavaScript from ignored directories
       expect(extensions.has('ts')).toBe(true);
       expect(extensions.has('js')).toBe(false);
     });
 
     it('should respect maxDepth parameter', async () => {
-      // Create nested directories
       await mkdir(join(TEST_DIR, 'level1', 'level2', 'level3', 'level4'), {
         recursive: true,
       });
@@ -126,7 +113,6 @@ describe('file-scanner', () => {
 
       const extensions = await scanDirectoryForExtensions(TEST_DIR, 2);
 
-      // Should find go at level 2 but not rust at level 4
       expect(extensions.has('go')).toBe(true);
       expect(extensions.has('rs')).toBe(false);
     });
@@ -140,7 +126,7 @@ describe('file-scanner', () => {
       expect(recommended).toContain('typescript');
       expect(recommended).toContain('python');
       expect(recommended).toContain('go');
-      expect(recommended).not.toContain('rust'); // rs extension not in set
+      expect(recommended).not.toContain('rust');
     });
 
     it('should return empty array for unknown extensions', () => {

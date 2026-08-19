@@ -128,6 +128,7 @@ playwright-cli screenshot e5 --filename=$TEST_OUTPUT_DIR/<test-name>-<element>.p
 **Naming convention**: `<test-name>-<step-number>-<description>.png`
 
 Examples:
+
 - `login-01-initial.png`
 - `login-02-filled-form.png`
 - `login-03-after-submit.png`
@@ -179,24 +180,25 @@ Write a structured test report to `$TEST_OUTPUT_DIR/REPORT.md`:
 
 ## Steps Performed
 
-| # | Action | Target | Details |
-|---|--------|--------|---------|
-| 1 | Navigate | http://localhost:3000/page | Initial page load |
-| 2 | Fill | e5 (Email field) | Entered "user@example.com" |
-| 3 | Click | e8 (Submit button) | Submitted form |
+| #   | Action   | Target                     | Details                    |
+| --- | -------- | -------------------------- | -------------------------- |
+| 1   | Navigate | http://localhost:3000/page | Initial page load          |
+| 2   | Fill     | e5 (Email field)           | Entered "user@example.com" |
+| 3   | Click    | e8 (Submit button)         | Submitted form             |
 
 ## Screenshots
 
-| Step | Screenshot | Description |
-|------|-----------|-------------|
-| 1 | ![Step 1](test-name-01-initial.png) | Page after initial load |
-| 2 | ![Step 2](test-name-02-filled.png) | Form with data entered |
-| 3 | ![Step 3](test-name-03-submitted.png) | Result after submission |
+| Step | Screenshot                            | Description             |
+| ---- | ------------------------------------- | ----------------------- |
+| 1    | ![Step 1](test-name-01-initial.png)   | Page after initial load |
+| 2    | ![Step 2](test-name-02-filled.png)    | Form with data entered  |
+| 3    | ![Step 3](test-name-03-submitted.png) | Result after submission |
 
 ## Console Output
-
 ```
+
 <relevant console messages, warnings, or errors>
+
 ```
 
 ## Result

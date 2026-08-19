@@ -1,85 +1,95 @@
-import type { ChildProcess } from 'node:child_process';
 import { logger } from '../logger.js';
 import type { LSPMessage } from './types.js';
 
-/**
- * Callback for incoming messages that are NOT response correlations.
- * These are server-initiated notifications and requests.
- */
 export type MessageHandler = (message: LSPMessage) => void;
 
+function parseContentLength(header: string): number | null {
+  for (const line of header.split('\r\n')) {
+    if (line.startsWith('Content-Length:')) {
+      const value = Number.parseInt(line.slice('Content-Length:'.length).trim(), 10);
+      return Number.isFinite(value) ? value : null;
+    }
+  }
+  return null;
+}
+
 /**
- * JSON-RPC 2.0 transport over stdio with Content-Length framing.
- *
- * Handles:
- * - Content-Length message framing (send and receive)
- * - JSON-RPC 2.0 encoding/decoding
- * - Request/response correlation via ID tracking
- * - Timeout management for pending requests
- *
- * Does NOT handle LSP semantics (initialization, adapters, diagnostics).
+ * The process surface JsonRpcTransport consumes. A real ChildProcess
+ * satisfies this structurally; tests may supply a minimal fake.
  */
+export interface TransportProcess {
+  stdout: {
+    on(event: string, listener: (chunk: unknown) => void): unknown;
+  };
+  stdin: {
+    write(chunk: string | Buffer): boolean;
+  };
+}
+
 export class JsonRpcTransport {
   private nextId = 1;
   private pendingRequests: Map<
     number,
     { resolve: (value: unknown) => void; reject: (reason?: unknown) => void }
   > = new Map();
-  private buffer = '';
+  private buffer: Buffer = Buffer.alloc(0);
 
   constructor(
-    private readonly process: ChildProcess,
+    private readonly process: TransportProcess,
     private readonly onMessage: MessageHandler
   ) {
     this.setupStdoutHandler();
   }
 
-  /**
-   * Set up the stdout data handler for Content-Length framing.
-   * Parses incoming data into complete JSON-RPC messages.
-   */
   private setupStdoutHandler(): void {
-    this.process.stdout?.on('data', (data: Buffer) => {
-      this.buffer += data.toString();
+    this.process.stdout?.on('data', (data: unknown) => {
+      const chunk = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+      this.buffer = Buffer.concat([this.buffer, chunk]);
 
-      while (this.buffer.includes('\r\n\r\n')) {
+      while (true) {
         const headerEndIndex = this.buffer.indexOf('\r\n\r\n');
-        const headerPart = this.buffer.substring(0, headerEndIndex);
-        const contentLengthMatch = headerPart.match(/Content-Length: (\d+)/);
+        if (headerEndIndex === -1) {
+          break;
+        }
 
-        if (contentLengthMatch?.[1]) {
-          const contentLength = Number.parseInt(contentLengthMatch[1]);
-          const messageStart = headerEndIndex + 4;
+        const headerPart = this.buffer.toString('utf8', 0, headerEndIndex);
+        const contentLength = parseContentLength(headerPart);
+        if (contentLength === null) {
+          this.buffer = this.buffer.subarray(headerEndIndex + 4);
+          continue;
+        }
 
-          if (this.buffer.length >= messageStart + contentLength) {
-            const messageContent = this.buffer.substring(
-              messageStart,
-              messageStart + contentLength
-            );
-            this.buffer = this.buffer.substring(messageStart + contentLength);
+        const messageStart = headerEndIndex + 4;
+        if (this.buffer.length < messageStart + contentLength) {
+          break;
+        }
 
-            try {
-              const message: LSPMessage = JSON.parse(messageContent);
-              this.handleIncoming(message);
-            } catch (error) {
-              logger.error(`Failed to parse LSP message: ${error}\n`);
-            }
-          } else {
-            break;
-          }
-        } else {
-          this.buffer = this.buffer.substring(headerEndIndex + 4);
+        const messageContent = this.buffer.toString(
+          'utf8',
+          messageStart,
+          messageStart + contentLength
+        );
+        this.buffer = this.buffer.subarray(messageStart + contentLength);
+
+        try {
+          const message: LSPMessage = JSON.parse(messageContent);
+          this.handleIncoming(message);
+        } catch (error) {
+          logger.error(`Failed to parse LSP message: ${error}\n`);
         }
       }
     });
   }
 
-  /**
-   * Handle an incoming message: correlate responses, delegate the rest.
-   */
   private handleIncoming(message: LSPMessage): void {
-    // Response correlation: match responses to pending requests
-    if (message.id && this.pendingRequests.has(message.id)) {
+    // A response carries an id and no method; a server-initiated request
+    // carries both. Without this distinction, a server request whose id
+    // collides with a pending client request resolves it with garbage.
+    if (
+      message.method === undefined &&
+      message.id !== undefined &&
+      this.pendingRequests.has(message.id)
+    ) {
       const request = this.pendingRequests.get(message.id);
       if (!request) return;
       const { resolve, reject } = request;
@@ -90,27 +100,20 @@ export class JsonRpcTransport {
       } else {
         resolve(message.result);
       }
+      return;
     }
 
-    // Delegate notifications and server-initiated requests to the handler
     if (message.method) {
       this.onMessage(message);
     }
   }
 
-  /**
-   * Send a raw LSP message with Content-Length framing.
-   */
   sendMessage(message: LSPMessage): void {
     const content = JSON.stringify(message);
     const header = `Content-Length: ${Buffer.byteLength(content)}\r\n\r\n`;
     this.process.stdin?.write(header + content);
   }
 
-  /**
-   * Send a JSON-RPC request and wait for the correlated response.
-   * Returns a promise that resolves with the result or rejects on error/timeout.
-   */
   sendRequest(method: string, params: unknown, timeout = 30000): Promise<unknown> {
     const id = this.nextId++;
     const message: LSPMessage = {
@@ -141,9 +144,6 @@ export class JsonRpcTransport {
     });
   }
 
-  /**
-   * Reject all pending requests. Called when the server process exits unexpectedly.
-   */
   rejectAllPending(reason: string): void {
     const pending = [...this.pendingRequests.values()];
     this.pendingRequests.clear();
@@ -152,9 +152,6 @@ export class JsonRpcTransport {
     }
   }
 
-  /**
-   * Send a JSON-RPC notification (no response expected).
-   */
   sendNotification(method: string, params: unknown): void {
     const message: LSPMessage = {
       jsonrpc: '2.0',

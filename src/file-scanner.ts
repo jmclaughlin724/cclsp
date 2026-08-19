@@ -1,11 +1,12 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { constants, access } from 'node:fs/promises';
 import { extname, join } from 'node:path';
+
 import ignore from 'ignore';
+
 import type { LanguageServerConfig } from './language-servers.js';
 import { logger } from './logger.js';
 
-// Default ignore patterns
 const DEFAULT_IGNORE_PATTERNS = [
   'node_modules',
   '.git',
@@ -36,31 +37,21 @@ export interface FileScanResult {
   recommendedServers: string[];
 }
 
-/**
- * Load gitignore patterns and create an ignore filter
- */
 export async function loadGitignore(projectPath: string): Promise<ReturnType<typeof ignore>> {
   const ig = ignore();
 
-  // Add default patterns
   ig.add(DEFAULT_IGNORE_PATTERNS);
 
-  // Add .gitignore patterns if file exists
   const gitignorePath = join(projectPath, '.gitignore');
   try {
     await access(gitignorePath, constants.F_OK);
     const gitignoreContent = await readFile(gitignorePath, 'utf-8');
     ig.add(gitignoreContent);
-  } catch (error) {
-    // File doesn't exist or can't be read - that's ok
-  }
+  } catch {}
 
   return ig;
 }
 
-/**
- * Recursively scan directory for file extensions
- */
 export async function scanDirectoryForExtensions(
   dirPath: string,
   maxDepth = 3,
@@ -88,7 +79,6 @@ export async function scanDirectoryForExtensions(
         const fullPath = join(currentPath, entry);
         const entryRelativePath = relativePath ? join(relativePath, entry) : entry;
 
-        // Skip if ignored - normalize path separators for cross-platform compatibility
         const normalizedPath = entryRelativePath.replace(/\\/g, '/');
         if (ignoreFilter?.ignores(normalizedPath)) {
           if (debug) {
@@ -106,7 +96,7 @@ export async function scanDirectoryForExtensions(
             }
             await scanDirectory(fullPath, currentDepth + 1, entryRelativePath);
           } else if (fileStat.isFile()) {
-            const ext = extname(entry).toLowerCase().slice(1); // Remove the dot
+            const ext = extname(entry).toLowerCase().slice(1);
             if (debug) {
               logger.debug(`Found file: ${entry}, extension: "${ext}"\n`);
             }
@@ -131,9 +121,6 @@ export async function scanDirectoryForExtensions(
   return extensions;
 }
 
-/**
- * Get recommended language servers based on found extensions
- */
 export function getRecommendedLanguageServers(
   extensions: Set<string>,
   languageServers: LanguageServerConfig[]
@@ -150,9 +137,6 @@ export function getRecommendedLanguageServers(
   return recommended;
 }
 
-/**
- * Scan project files and get recommendations
- */
 export async function scanProjectFiles(
   projectPath: string,
   languageServers: LanguageServerConfig[],

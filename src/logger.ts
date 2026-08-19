@@ -1,16 +1,16 @@
-/**
- * Lightweight structured logger for cclsp.
- * Log level controlled via CCLSP_LOG_LEVEL env var.
- * Levels: error (0), warn (1), info (2), debug (3).
- * Default: info.
- */
-
 const LEVELS = { error: 0, warn: 1, info: 2, debug: 3 } as const;
 type LogLevel = keyof typeof LEVELS;
 
+function toLogLevel(value: string): LogLevel | undefined {
+  return value === 'error' || value === 'warn' || value === 'info' || value === 'debug'
+    ? value
+    : undefined;
+}
+
 function currentLevel(): number {
   const env = (process.env.CCLSP_LOG_LEVEL ?? 'info').toLowerCase();
-  return LEVELS[env as LogLevel] ?? LEVELS.info;
+  const level = toLogLevel(env);
+  return level === undefined ? LEVELS.info : LEVELS[level];
 }
 
 function write(level: LogLevel, message: string): void {

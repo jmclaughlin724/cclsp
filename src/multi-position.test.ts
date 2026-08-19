@@ -1,26 +1,19 @@
 import { beforeEach, describe, expect, it, jest } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { LSPClient } from './lsp-client.js';
+
 import { findImplementationTool } from './tools/navigation.js';
 import { renameSymbolStrictTool } from './tools/refactoring.js';
+import { makeToolClient } from './tools/registry.js';
 import { pathToUri, uriToPath } from './utils.js';
 
-// Platform-neutral absolute paths for test fixtures
 const SRC_IMPL = join(tmpdir(), 'src', 'impl.ts');
 const SRC_IMPL1 = join(tmpdir(), 'src', 'impl1.ts');
 const SRC_IMPL2 = join(tmpdir(), 'src', 'impl2.ts');
 const SRC_TEST = join(tmpdir(), 'src', 'test.ts');
 const SRC_FILE1 = join(tmpdir(), 'src', 'file1.ts');
 const SRC_FILE2 = join(tmpdir(), 'src', 'file2.ts');
-
-type MockLSPClient = {
-  findImplementation: ReturnType<typeof jest.fn>;
-  renameSymbol: ReturnType<typeof jest.fn>;
-  syncFileContent: ReturnType<typeof jest.fn>;
-};
-
-function createMockClient(): MockLSPClient {
+function createMockClient() {
   return {
     findImplementation: jest.fn(),
     renameSymbol: jest.fn(),
@@ -28,12 +21,8 @@ function createMockClient(): MockLSPClient {
   };
 }
 
-function asClient(mock: MockLSPClient): LSPClient {
-  return mock as unknown as LSPClient;
-}
-
 describe('Position-based Tool Handlers', () => {
-  let mockClient: MockLSPClient;
+  let mockClient: ReturnType<typeof createMockClient> = createMockClient();
 
   beforeEach(() => {
     mockClient = createMockClient();
@@ -53,7 +42,7 @@ describe('Position-based Tool Handlers', () => {
 
       await findImplementationTool.handler(
         { file_path: 'test.ts', line: 5, character: 10 },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(mockClient.findImplementation).toHaveBeenCalledWith(resolve('test.ts'), {
@@ -82,7 +71,7 @@ describe('Position-based Tool Handlers', () => {
 
       const result = await findImplementationTool.handler(
         { file_path: 'test.ts', line: 1, character: 1 },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('Found 2 implementation(s)');
@@ -95,7 +84,7 @@ describe('Position-based Tool Handlers', () => {
 
       const result = await findImplementationTool.handler(
         { file_path: 'test.ts', line: 5, character: 10 },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('No implementations found at test.ts:5:10');
@@ -106,7 +95,7 @@ describe('Position-based Tool Handlers', () => {
 
       const result = await findImplementationTool.handler(
         { file_path: 'test.ts', line: 1, character: 1 },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain(
@@ -119,7 +108,7 @@ describe('Position-based Tool Handlers', () => {
 
       await findImplementationTool.handler(
         { file_path: 'test.ts', line: 1, character: 1 },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(mockClient.findImplementation).toHaveBeenCalledWith(resolve('test.ts'), {
@@ -153,7 +142,7 @@ describe('Position-based Tool Handlers', () => {
           new_name: 'newName',
           dry_run: true,
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(mockClient.renameSymbol).toHaveBeenCalledWith(
@@ -186,7 +175,7 @@ describe('Position-based Tool Handlers', () => {
           new_name: 'newName',
           dry_run: true,
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('[DRY RUN]');
@@ -199,7 +188,7 @@ describe('Position-based Tool Handlers', () => {
 
       const result = await renameSymbolStrictTool.handler(
         { file_path: 'test.ts', line: 5, character: 10, new_name: 'newName' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain(
@@ -212,7 +201,7 @@ describe('Position-based Tool Handlers', () => {
 
       const result = await renameSymbolStrictTool.handler(
         { file_path: 'test.ts', line: 5, character: 10, new_name: 'newName' },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('Error renaming symbol: LSP error');
@@ -257,7 +246,7 @@ describe('Position-based Tool Handlers', () => {
           new_name: 'newName',
           dry_run: true,
         },
-        asClient(mockClient)
+        makeToolClient(mockClient)
       );
 
       expect(result.content[0]?.text).toContain('[DRY RUN]');

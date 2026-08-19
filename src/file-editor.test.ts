@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { applyWorkspaceEdit, cleanupBackups } from './file-editor.js';
 import { pathToUri } from './utils.js';
 
@@ -9,7 +10,6 @@ const TEST_DIR = join(tmpdir(), 'file-editor-test');
 
 describe('file-editor', () => {
   beforeEach(() => {
-    // Clean up and create test directory
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true });
     }
@@ -17,7 +17,6 @@ describe('file-editor', () => {
   });
 
   afterEach(() => {
-    // Clean up test directory
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true });
     }
@@ -243,7 +242,7 @@ describe('file-editor', () => {
             [pathToUri(filePath)]: [
               {
                 range: {
-                  start: { line: 5, character: 0 }, // Invalid line
+                  start: { line: 5, character: 0 },
                   end: { line: 5, character: 5 },
                 },
                 newText: 'invalid',
@@ -268,7 +267,6 @@ describe('file-editor', () => {
       writeFileSync(file1, originalContent1);
       writeFileSync(file2, originalContent2);
 
-      // Make file2 invalid to cause failure
       const result = await applyWorkspaceEdit(
         {
           changes: {
@@ -284,7 +282,7 @@ describe('file-editor', () => {
             [pathToUri(file2)]: [
               {
                 range: {
-                  start: { line: 10, character: 0 }, // Invalid line
+                  start: { line: 10, character: 0 },
                   end: { line: 10, character: 5 },
                 },
                 newText: 'invalid',
@@ -297,7 +295,6 @@ describe('file-editor', () => {
 
       expect(result.success).toBe(false);
 
-      // Check that file1 was rolled back to original content
       const content1 = readFileSync(file1, 'utf-8');
       expect(content1).toBe(originalContent1);
     });
@@ -328,7 +325,7 @@ describe('file-editor', () => {
 
     it('should handle files with different line endings', async () => {
       const filePath = join(TEST_DIR, 'crlf.ts');
-      // File with CRLF line endings (without trailing newline)
+
       writeFileSync(filePath, 'const x = 1;\r\nconst y = 2;');
 
       const result = await applyWorkspaceEdit({
@@ -348,7 +345,7 @@ describe('file-editor', () => {
       expect(result.success).toBe(true);
 
       const content = readFileSync(filePath, 'utf-8');
-      // Our implementation now preserves line endings
+
       expect(content).toBe('const a = 1;\r\nconst y = 2;');
     });
 
@@ -436,7 +433,6 @@ describe('file-editor', () => {
     it('should handle non-existent backup files gracefully', () => {
       const nonExistent = join(TEST_DIR, 'non-existent.bak');
 
-      // Should not throw
       cleanupBackups([nonExistent]);
     });
   });

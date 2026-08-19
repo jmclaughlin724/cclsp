@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { applyWorkspaceEdit } from './file-editor.js';
 import { pathToUri } from './utils.js';
 
@@ -9,7 +10,6 @@ const TEST_DIR = join(tmpdir(), 'file-editor-rollback-test');
 
 describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => {
   beforeEach(() => {
-    // Clean up and create test directory
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true });
     }
@@ -17,7 +17,6 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
   });
 
   afterEach(() => {
-    // Clean up test directory
     if (existsSync(TEST_DIR)) {
       rmSync(TEST_DIR, { recursive: true, force: true });
     }
@@ -57,13 +56,11 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
       `[TEST DEBUG] Files created - file1 exists: ${existsSync(file1)}, file2 exists: ${existsSync(file2)}`
     );
 
-    // Add small delay to see if timing issue
     await new Promise((resolve) => setTimeout(resolve, 10));
     console.log(
       `[TEST DEBUG] After 10ms delay - file1 exists: ${existsSync(file1)}, file2 exists: ${existsSync(file2)}`
     );
 
-    // Create an edit that will succeed on file1 but fail on file2
     const result = await applyWorkspaceEdit(
       {
         changes: {
@@ -79,7 +76,7 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
           [pathToUri(file2)]: [
             {
               range: {
-                start: { line: 10, character: 0 }, // Invalid line - will cause failure
+                start: { line: 10, character: 0 },
                 end: { line: 10, character: 5 },
               },
               newText: 'invalid',
@@ -88,20 +85,17 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
         },
       },
       {
-        createBackups: false, // Critical: no backup files created
+        createBackups: false,
         validateBeforeApply: true,
       }
     );
 
-    // Should have failed
     expect(result.success).toBe(false);
     expect(result.error).toContain('Invalid start line');
 
-    // Check that file1 was rolled back to original content even without backup file
     const content1 = readFileSync(file1, 'utf-8');
     expect(content1).toBe(originalContent1);
 
-    // Verify no backup files were created
     expect(existsSync(`${file1}.bak`)).toBe(false);
     expect(existsSync(`${file2}.bak`)).toBe(false);
   });
@@ -111,7 +105,6 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
     const content = 'line1\nline2\nline3';
     writeFileSync(filePath, content);
 
-    // Multi-line edit where end character exceeds line length
     const result = await applyWorkspaceEdit(
       {
         changes: {
@@ -119,7 +112,7 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
             {
               range: {
                 start: { line: 0, character: 3 },
-                end: { line: 2, character: 100 }, // line3 only has 5 characters
+                end: { line: 2, character: 100 },
               },
               newText: 'replaced',
             },
@@ -133,7 +126,6 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
     expect(result.error).toContain('Invalid end character');
     expect(result.error).toContain('line has 5 characters');
 
-    // File should be unchanged
     const unchangedContent = readFileSync(filePath, 'utf-8');
     expect(unchangedContent).toBe(content);
   });
@@ -149,7 +141,7 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
             {
               range: {
                 start: { line: 1, character: 5 },
-                end: { line: 0, character: 2 }, // End before start
+                end: { line: 0, character: 2 },
               },
               newText: 'invalid',
             },
@@ -175,7 +167,7 @@ describe.skipIf(!!process.env.CI)('file-editor rollback without backups', () => 
             {
               range: {
                 start: { line: 0, character: 10 },
-                end: { line: 0, character: 5 }, // End character before start
+                end: { line: 0, character: 5 },
               },
               newText: 'invalid',
             },

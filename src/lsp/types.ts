@@ -1,40 +1,48 @@
-// Re-export all shared types from the main types module
 export type {
   CallHierarchyIncomingCall,
   CallHierarchyItem,
   CallHierarchyOutgoingCall,
+  CodeAction,
   CodeDescription,
+  Command,
+  CompletionItem,
+  CompletionList,
   Config,
+  DecodedSemanticToken,
   DefinitionResult,
   Diagnostic,
   DiagnosticRelatedInformation,
   DocumentDiagnosticReport,
   DocumentSymbol,
+  InlayHint,
   LSPError,
   LSPLocation,
   LSPServerConfig,
   Location,
+  MarkupContent,
+  ParameterInformation,
   Position,
+  Range,
   ReferenceResult,
+  SemanticTokens,
+  SemanticTokensLegend,
+  ServerDiagnostics,
+  SignatureHelp,
+  SignatureInformation,
+  SourcedCodeAction,
   SymbolInformation,
   SymbolMatch,
   SymbolSearchParams,
+  TextEdit,
+  TypeHierarchyItem,
+  WorkspaceEdit,
 } from '../types.js';
-export {
-  DiagnosticSeverity,
-  DiagnosticTag,
-  SymbolKind,
-  SymbolTag,
-} from '../types.js';
-
-// --- LSP-internal types (single source of truth) ---
+export { DiagnosticSeverity, DiagnosticTag, SymbolKind, SymbolTag } from '../types.js';
 
 import type { ChildProcess } from 'node:child_process';
+
 import type { Diagnostic, LSPError, LSPServerConfig } from '../types.js';
 
-/**
- * JSON-RPC message format used for LSP communication.
- */
 export interface LSPMessage {
   jsonrpc: string;
   id?: number;
@@ -44,14 +52,6 @@ export interface LSPMessage {
   error?: LSPError;
 }
 
-/**
- * State of a running LSP server process.
- * Single source of truth -- do NOT duplicate this interface elsewhere.
- *
- * transport, documentManager, and diagnosticsCache use structural types
- * rather than concrete class imports to keep types.ts as a dependency leaf
- * (no imports from sibling lsp/ modules that import back from here).
- */
 export interface ServerState {
   process: ChildProcess;
   transport: {
@@ -85,55 +85,32 @@ export interface ServerState {
     ): Promise<void>;
   };
   adapter?: ServerAdapter;
+
+  capabilities?: Record<string, unknown>;
+
+  dynamicCapabilities?: Map<string, unknown>;
 }
 
-/**
- * LSP server adapter for handling server-specific behavior.
- * This is an internal interface - no user extensions supported.
- *
- * Adapters allow cclsp to handle LSP servers that deviate from the standard
- * protocol or have special requirements.
- */
 export interface ServerAdapter {
-  /** Adapter name for logging */
   readonly name: string;
 
-  /**
-   * Check if this adapter should be used for the given config.
-   * Called during server initialization to auto-detect the appropriate adapter.
-   */
   matches(config: LSPServerConfig): boolean;
 
-  /**
-   * Customize initialization parameters before sending to server.
-   * Use this to add server-specific initialization options.
-   */
   customizeInitializeParams?(params: InitializeParams): InitializeParams;
 
-  /**
-   * Handle custom notifications from server.
-   * Return true if handled, false to fall through to standard handling.
-   */
   handleNotification?(method: string, params: unknown, state: ServerState): boolean;
 
-  /**
-   * Handle custom requests from server.
-   * Should return a promise that resolves to the response.
-   * Throw an error to indicate the request was not handled.
-   */
-  handleRequest?(method: string, params: unknown, state: ServerState): Promise<unknown>;
+  handleRequest?(
+    method: string,
+    params: unknown,
+    state: Pick<ServerState, 'config'>
+  ): Promise<unknown>;
 
-  /**
-   * Get custom timeout for specific LSP methods.
-   * Return undefined to use the default timeout (30000ms).
-   */
   getTimeout?(method: string): number | undefined;
+
+  isCommandAllowed?(command: string): boolean;
 }
 
-/**
- * LSP InitializeParams type
- * Subset of the full LSP specification
- */
 export interface InitializeParams {
   processId: number | null;
   clientInfo: { name: string; version: string };

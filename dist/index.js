@@ -48,9 +48,13 @@ var __esm = (fn, res) => () => (fn && (res = fn(fn = 0)), res);
 var __require = /* @__PURE__ */ createRequire(import.meta.url);
 
 // src/logger.ts
+function toLogLevel(value) {
+  return value === "error" || value === "warn" || value === "info" || value === "debug" ? value : undefined;
+}
 function currentLevel() {
   const env = (process.env.CCLSP_LOG_LEVEL ?? "info").toLowerCase();
-  return LEVELS[env] ?? LEVELS.info;
+  const level = toLogLevel(env);
+  return level === undefined ? LEVELS.info : LEVELS[level];
 }
 function write(level, message) {
   if (LEVELS[level] <= currentLevel()) {
@@ -22909,7 +22913,7 @@ async function loadGitignore(projectPath) {
     await access(gitignorePath, constants.F_OK);
     const gitignoreContent = await readFile(gitignorePath, "utf-8");
     ig.add(gitignoreContent);
-  } catch (error) {}
+  } catch {}
   return ig;
 }
 async function scanDirectoryForExtensions(dirPath, maxDepth = 3, ignoreFilter, debug = false) {
@@ -23029,6 +23033,9 @@ function generateConfig(selectedLanguages) {
         command: server.command,
         rootDir: server.rootDir || "."
       };
+      if (server.role) {
+        config.role = server.role;
+      }
       if (server.restartInterval) {
         config.restartInterval = server.restartInterval;
       }
@@ -23055,26 +23062,18 @@ var init_language_servers = __esm(() => {
       name: "python",
       displayName: "Python",
       extensions: ["py", "pyi"],
-      command: ["uvx", "--from", "python-lsp-server", "pylsp"],
-      installInstructions: "pip install python-lsp-server",
-      description: "Python Language Server Protocol implementation",
+      command: ["npx", "--yes", "--package", "pyright", "pyright-langserver", "--stdio"],
+      installInstructions: "npm install -g pyright",
+      description: "Pyright-based Python language server (completions, signature help, code actions, call hierarchy). pylsp remains configurable via a manual cclsp.json entry.",
       installRequired: false,
-      restartInterval: 5,
       initializationOptions: {
-        settings: {
-          pylsp: {
-            plugins: {
-              jedi_completion: { enabled: true },
-              jedi_definition: { enabled: true },
-              jedi_hover: { enabled: true },
-              jedi_references: { enabled: true },
-              jedi_signature_help: { enabled: true },
-              jedi_symbols: { enabled: true },
-              pylint: { enabled: false },
-              pycodestyle: { enabled: false },
-              pyflakes: { enabled: false },
-              yapf: { enabled: false },
-              rope_completion: { enabled: false }
+        python: {
+          analysis: {
+            typeCheckingMode: "basic",
+            autoImportCompletions: true,
+            diagnosticSeverityOverrides: {
+              reportUnusedImport: "warning",
+              reportUnusedVariable: "warning"
             }
           }
         }
@@ -23207,6 +23206,25 @@ var init_language_servers = __esm(() => {
       installRequired: false
     },
     {
+      name: "postgres",
+      displayName: "Postgres",
+      extensions: ["sql"],
+      command: ["postgres-language-server", "lsp-proxy"],
+      installInstructions: "npm install -g @postgres-language-server/cli (or brew install postgres-language-server)",
+      description: "Postgres language server (linting, completions, hover, formatting). Schema-aware features require a db connection in postgres-language-server.jsonc.",
+      installRequired: true
+    },
+    {
+      name: "oxlint",
+      displayName: "oxlint (oxc)",
+      extensions: ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"],
+      command: ["oxlint", "--lsp"],
+      installInstructions: "npm i -D oxlint (add oxlint-tsgolint for type-aware rules)",
+      description: "oxc linter language server: lint diagnostics, quick fixes, and fixAll code actions alongside the TypeScript primary server",
+      installRequired: true,
+      role: "lint"
+    },
+    {
       name: "svelte",
       displayName: "Svelte",
       extensions: ["svelte"],
@@ -23225,7 +23243,7 @@ __export(exports_setup, {
   generateMCPCommand: () => generateMCPCommand,
   buildMCPArgs: () => buildMCPArgs
 });
-import { spawn as spawn3 } from "node:child_process";
+import { spawn as spawn4 } from "node:child_process";
 import { mkdirSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join as join3, resolve as resolve2 } from "node:path";
@@ -23241,7 +23259,7 @@ async function runCommand(command, name, showInstallingMessage = true) {
       resolve3(false);
       return;
     }
-    const process5 = spawn3(cmd, args, {
+    const process5 = spawn4(cmd, args, {
       stdio: ["pipe", "pipe", "pipe"],
       shell: false
     });
@@ -23287,7 +23305,7 @@ async function runCommandSilent(command) {
       resolve3({ success: false, output: "", error: "No command specified" });
       return;
     }
-    const process5 = spawn3(cmd, args, {
+    const process5 = spawn4(cmd, args, {
       stdio: ["pipe", "pipe", "pipe"],
       shell: false
     });
@@ -23352,7 +23370,7 @@ async function checkExistingCclspMCP(isUser) {
     const claudeCmd = claudeExists ? "claude" : "npx";
     const claudeArgs = claudeExists ? [] : ["@anthropic-ai/claude-code@latest"];
     const scopeFlag = isUser ? "--scope user" : "";
-    const listCommand = claudeArgs.length > 0 ? [...[claudeCmd], ...claudeArgs, "mcp", "list"] : [claudeCmd, "mcp", "list"];
+    const listCommand = claudeArgs.length > 0 ? [claudeCmd, ...claudeArgs, "mcp", "list"] : [claudeCmd, "mcp", "list"];
     if (scopeFlag) {
       listCommand.push(scopeFlag);
     }
@@ -23361,7 +23379,7 @@ async function checkExistingCclspMCP(isUser) {
       return false;
     }
     return result.output.toLowerCase().includes("cclsp");
-  } catch (error) {
+  } catch {
     return false;
   }
 }
@@ -23372,7 +23390,7 @@ async function installLSPServers(servers) {
   let successCount = 0;
   let totalCount = 0;
   for (const server of servers) {
-    const commands = AUTO_INSTALL_COMMANDS[server.name];
+    const commands = INSTALL_COMMANDS[server.name];
     if (!commands) {
       console.log(`⚠️  No automatic installation available for ${server.displayName}`);
       console.log(`   Please install manually: ${server.installInstructions}
@@ -23381,7 +23399,8 @@ async function installLSPServers(servers) {
     }
     if (Array.isArray(commands[0])) {
       let allSucceeded = true;
-      for (const cmd of commands) {
+      const commandSets = commands.filter((entry) => Array.isArray(entry));
+      for (const cmd of commandSets) {
         totalCount++;
         const success = await runCommand(cmd, `${server.displayName} (${cmd.join(" ")})`);
         if (success) {
@@ -23396,7 +23415,8 @@ async function installLSPServers(servers) {
       }
     } else {
       totalCount++;
-      const success = await runCommand(commands, server.displayName);
+      const flat = commands.filter((entry) => typeof entry === "string");
+      const success = await runCommand(flat, server.displayName);
       if (success) {
         successCount++;
         console.log("");
@@ -23440,7 +23460,7 @@ async function main() {
         console.log(`\uD83D\uDCDD No specific languages detected in project
 `);
       }
-    } catch (error) {
+    } catch {
       console.log(`⚠️  Could not scan project files, continuing with manual selection
 `);
     }
@@ -23564,7 +23584,7 @@ ${"=".repeat(60)}`);
         console.log("\uD83D\uDCDA DETAILED LSP INSTALLATION GUIDES");
         console.log("=".repeat(60));
         for (const server of selectedInstallRequired) {
-          const guide = DETAILED_INSTALL_GUIDES[server.name];
+          const guide = INSTALL_GUIDES[server.name];
           if (guide) {
             console.log(`
 \uD83D\uDD27 ${guide.title}`);
@@ -23592,7 +23612,7 @@ ${"=".repeat(60)}`);
       }
     }
     if (selectedInstallRequired.length > 0) {
-      const installableServers = selectedInstallRequired.filter((server) => AUTO_INSTALL_COMMANDS[server.name]);
+      const installableServers = selectedInstallRequired.filter((server) => INSTALL_COMMANDS[server.name] !== undefined);
       if (installableServers.length > 0) {
         const { shouldInstall } = await esm_default12.prompt([
           {
@@ -23675,7 +23695,7 @@ ${"=".repeat(60)}`);
   console.log(`
 \uD83C\uDFAF Happy coding!`);
 }
-var DETAILED_INSTALL_GUIDES, AUTO_INSTALL_COMMANDS;
+var DETAILED_INSTALL_GUIDES, INSTALL_GUIDES, AUTO_INSTALL_COMMANDS, INSTALL_COMMANDS;
 var init_setup = __esm(() => {
   init_esm14();
   init_file_scanner();
@@ -23787,6 +23807,7 @@ var init_setup = __esm(() => {
       ]
     }
   };
+  INSTALL_GUIDES = DETAILED_INSTALL_GUIDES;
   AUTO_INSTALL_COMMANDS = {
     typescript: ["npm", "install", "-g", "typescript-language-server", "typescript"],
     python: ["pip", "install", "python-lsp-server[all]"],
@@ -23800,6 +23821,7 @@ var init_setup = __esm(() => {
     vue: ["npm", "install", "-g", "@vue/language-server"],
     svelte: ["npm", "install", "-g", "svelte-language-server"]
   };
+  INSTALL_COMMANDS = AUTO_INSTALL_COMMANDS;
   process.on("SIGINT", () => {
     console.log(`
 
@@ -28813,8 +28835,76 @@ init_logger();
 
 // src/lsp-client.ts
 init_logger();
-import { readFileSync as readFileSync4 } from "node:fs";
-import { join, normalize, relative } from "node:path";
+import { readFileSync as readFileSync5 } from "node:fs";
+
+// src/utils.ts
+import { fileURLToPath, pathToFileURL } from "node:url";
+function pathToUri(filePath) {
+  return pathToFileURL(filePath).toString();
+}
+function uriToPath(uri) {
+  return fileURLToPath(uri);
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// src/lsp/capabilities.ts
+var METHOD_TO_CAPABILITY = {
+  "textDocument/completion": "completionProvider",
+  "textDocument/signatureHelp": "signatureHelpProvider",
+  "textDocument/codeAction": "codeActionProvider",
+  "textDocument/inlayHint": "inlayHintProvider",
+  "textDocument/semanticTokens": "semanticTokensProvider",
+  "textDocument/prepareCallHierarchy": "callHierarchyProvider",
+  "textDocument/prepareTypeHierarchy": "typeHierarchyProvider",
+  "textDocument/hover": "hoverProvider",
+  "textDocument/definition": "definitionProvider",
+  "textDocument/typeDefinition": "typeDefinitionProvider",
+  "textDocument/implementation": "implementationProvider",
+  "textDocument/references": "referencesProvider",
+  "textDocument/rename": "renameProvider",
+  "textDocument/documentSymbol": "documentSymbolProvider",
+  "textDocument/formatting": "documentFormattingProvider",
+  "textDocument/diagnostic": "diagnosticProvider",
+  "workspace/symbol": "workspaceSymbolProvider",
+  "workspace/executeCommand": "executeCommandProvider"
+};
+function getSemanticTokensLegend(capabilities) {
+  const provider = capabilities.semanticTokensProvider;
+  if (!isRecord(provider) || !isRecord(provider.legend)) {
+    return null;
+  }
+  const tokenTypes = Array.isArray(provider.legend.tokenTypes) ? provider.legend.tokenTypes.filter((entry) => typeof entry === "string") : [];
+  const tokenModifiers = Array.isArray(provider.legend.tokenModifiers) ? provider.legend.tokenModifiers.filter((entry) => typeof entry === "string") : [];
+  return { tokenTypes, tokenModifiers };
+}
+function serverSupports(state, capability) {
+  const staticValue = state.capabilities?.[capability];
+  if (staticValue !== undefined && staticValue !== null && staticValue !== false) {
+    return true;
+  }
+  if (state.dynamicCapabilities) {
+    for (const [method, key] of Object.entries(METHOD_TO_CAPABILITY)) {
+      if (key === capability && state.dynamicCapabilities.has(method)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function getMergedCapabilities(state) {
+  const merged = { ...state.capabilities };
+  if (state.dynamicCapabilities) {
+    for (const [method, options] of state.dynamicCapabilities) {
+      const key = METHOD_TO_CAPABILITY[method];
+      if (key && merged[key] === undefined) {
+        merged[key] = options ?? true;
+      }
+    }
+  }
+  return merged;
+}
 
 // src/lsp/config.ts
 init_logger();
@@ -28829,11 +28919,12 @@ function loadConfig(configPath) {
     try {
       const configData = readFileSync(process.env.CCLSP_CONFIG_PATH, "utf-8");
       const config = JSON.parse(configData);
+      validateServerRoles(config);
       logger.info(`Loaded ${config.servers.length} server configurations from env
 `);
       return config;
     } catch (error) {
-      throw new Error(`Failed to load config from CCLSP_CONFIG_PATH: ${error}`);
+      throw new Error(`Failed to load config from CCLSP_CONFIG_PATH: ${error}`, { cause: error });
     }
   }
   if (!configPath) {
@@ -28844,27 +28935,132 @@ function loadConfig(configPath) {
 `);
     const configData = readFileSync(configPath, "utf-8");
     const config = JSON.parse(configData);
+    validateServerRoles(config);
     logger.info(`Loaded ${config.servers.length} server configurations
 `);
     return config;
   } catch (error) {
-    throw new Error(`Failed to load config from ${configPath}: ${error}`);
+    throw new Error(`Failed to load config from ${configPath}: ${error}`, { cause: error });
+  }
+}
+function validateServerRoles(config) {
+  const primaryClaims = new Map;
+  for (const server of config.servers) {
+    if ((server.role ?? "primary") !== "primary") {
+      continue;
+    }
+    const rootDir = server.rootDir ?? ".";
+    for (const extension of server.extensions) {
+      const key = `${extension}::${rootDir}`;
+      const existing = primaryClaims.get(key);
+      if (existing) {
+        throw new Error(`Invalid config: extension "${extension}" is claimed by multiple primary servers for rootDir "${rootDir}": "${existing}" and "${server.command.join(" ")}". Give them distinct rootDirs or mark the secondary one "role": "lint".`);
+      }
+      primaryClaims.set(key, server.command.join(" "));
+    }
   }
 }
 
 // src/lsp/operations.ts
 init_logger();
 import { readFileSync as readFileSync2 } from "node:fs";
-
-// src/utils.ts
-import { fileURLToPath, pathToFileURL } from "node:url";
-function pathToUri(filePath) {
-  return pathToFileURL(filePath).toString();
+function hasStringLabel(value) {
+  return isRecord(value) && typeof value.label === "string";
 }
-function uriToPath(uri) {
-  return fileURLToPath(uri);
+async function prepareOp(serverState, method, filePath) {
+  await serverState.initializationPromise;
+  if (filePath !== undefined) {
+    await serverState.documentManager.ensureOpen(filePath);
+  }
+  return serverState.adapter?.getTimeout?.(method) ?? 30000;
 }
-// src/lsp/operations.ts
+function isLocation(value) {
+  return isRecord(value) && typeof value.uri === "string" && isRecord(value.range);
+}
+function isTextEdit(value) {
+  return isRecord(value) && isRecord(value.range) && typeof value.newText === "string";
+}
+function isSymbolInformationLike(value) {
+  return isRecord(value) && typeof value.name === "string" && isRecord(value.location);
+}
+function isCallHierarchyItemLike(value) {
+  return isRecord(value) && typeof value.name === "string" && typeof value.uri === "string";
+}
+function isIncomingCall(value) {
+  return isRecord(value) && isRecord(value.from);
+}
+function isOutgoingCall(value) {
+  return isRecord(value) && isRecord(value.to);
+}
+function isDiagnostic(value) {
+  return isRecord(value) && isRecord(value.range) && typeof value.message === "string";
+}
+function isHoverResult(value) {
+  return isRecord(value) && "contents" in value;
+}
+function parseChangesRecord(value) {
+  const out = {};
+  if (!isRecord(value)) {
+    return out;
+  }
+  for (const [uri, edits] of Object.entries(value)) {
+    out[uri] = Array.isArray(edits) ? edits.filter(isTextEdit) : [];
+  }
+  return out;
+}
+function parseDocumentChanges(value) {
+  const changes = {};
+  if (!Array.isArray(value)) {
+    return changes;
+  }
+  for (const change of value) {
+    if (isRecord(change) && isRecord(change.textDocument) && typeof change.textDocument.uri === "string" && Array.isArray(change.edits)) {
+      const uri = change.textDocument.uri;
+      const edits = change.edits.filter(isTextEdit);
+      changes[uri] = [...changes[uri] ?? [], ...edits];
+    }
+  }
+  return changes;
+}
+function hasStringTitle(value) {
+  return isRecord(value) && typeof value.title === "string";
+}
+function parseCompletionItems(result) {
+  if (Array.isArray(result)) {
+    return result.filter(hasStringLabel);
+  }
+  if (isRecord(result) && Array.isArray(result.items)) {
+    return result.items.filter(hasStringLabel);
+  }
+  return [];
+}
+function isSignatureHelpResult(result) {
+  return isRecord(result) && Array.isArray(result.signatures);
+}
+function isCodeActionOrCommand(value) {
+  return hasStringTitle(value);
+}
+function isCodeActionResult(result) {
+  return hasStringTitle(result);
+}
+function parseInlayHintList(result) {
+  if (!Array.isArray(result)) {
+    return [];
+  }
+  return result.filter((entry) => isRecord(entry) && isRecord(entry.position));
+}
+function isSemanticTokensResult(result) {
+  return isRecord(result) && Array.isArray(result.data);
+}
+function parseTypeHierarchyItems(result) {
+  if (!Array.isArray(result)) {
+    return [];
+  }
+  return result.filter((entry) => isRecord(entry) && typeof entry.name === "string" && typeof entry.uri === "string");
+}
+function getErrorCode(error) {
+  return isRecord(error) && typeof error.code === "number" ? error.code : undefined;
+}
 function symbolKindToString(kind) {
   const kindMap = {
     [1 /* File */]: "file",
@@ -28968,11 +29164,13 @@ function flattenDocumentSymbols(symbols) {
   return flattened;
 }
 function isDocumentSymbolArray(symbols) {
+  if (!Array.isArray(symbols))
+    return false;
   if (symbols.length === 0)
     return true;
   const firstSymbol = symbols[0];
-  if (!firstSymbol)
-    return true;
+  if (!isRecord(firstSymbol))
+    return false;
   return "range" in firstSymbol && "selectionRange" in firstSymbol;
 }
 function findSymbolPositionInFile(filePath, symbol) {
@@ -29018,7 +29216,6 @@ function findSymbolPositionInFile(filePath, symbol) {
 async function findDefinition(serverState, filePath, position) {
   logger.debug(`[DEBUG findDefinition] Requesting definition for ${filePath} at ${position.line}:${position.character}
 `);
-  await serverState.initializationPromise;
   const wasJustOpened = await serverState.documentManager.ensureOpen(filePath);
   if (wasJustOpened) {
     logger.debug(`[DEBUG findDefinition] File was just opened, waiting for server to index project...
@@ -29028,7 +29225,7 @@ async function findDefinition(serverState, filePath, position) {
   logger.debug(`[DEBUG findDefinition] Sending textDocument/definition request
 `);
   const method = "textDocument/definition";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, {
     textDocument: { uri: pathToUri(filePath) },
     position
@@ -29042,16 +29239,15 @@ async function findDefinition(serverState, filePath, position) {
       logger.debug(`[DEBUG findDefinition] First location: ${JSON.stringify(result[0], null, 2)}
 `);
     }
-    return result.map((loc) => ({
+    return result.filter(isLocation).map((loc) => ({
       uri: loc.uri,
       range: loc.range
     }));
   }
-  if (result && typeof result === "object" && "uri" in result) {
+  if (isLocation(result)) {
     logger.debug(`[DEBUG findDefinition] Single location result: ${JSON.stringify(result, null, 2)}
 `);
-    const location = result;
-    return [{ uri: location.uri, range: location.range }];
+    return [{ uri: result.uri, range: result.range }];
   }
   logger.debug(`[DEBUG findDefinition] No definition found or unexpected result format
 `);
@@ -29060,7 +29256,6 @@ async function findDefinition(serverState, filePath, position) {
 async function findReferences(serverState, filePath, position, includeDeclaration = true) {
   logger.debug(`[DEBUG] findReferences for ${filePath} at ${position.line}:${position.character}, includeDeclaration: ${includeDeclaration}
 `);
-  await serverState.initializationPromise;
   const wasJustOpened = await serverState.documentManager.ensureOpen(filePath);
   if (wasJustOpened) {
     logger.debug(`[DEBUG findReferences] File was just opened, waiting for server to index project...
@@ -29068,7 +29263,7 @@ async function findReferences(serverState, filePath, position, includeDeclaratio
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   const method = "textDocument/references";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, {
     textDocument: { uri: pathToUri(filePath) },
     position,
@@ -29097,12 +29292,10 @@ async function findReferences(serverState, filePath, position, includeDeclaratio
 async function renameSymbol(serverState, filePath, position, newName) {
   logger.debug(`[DEBUG renameSymbol] Requesting rename for ${filePath} at ${position.line}:${position.character} to "${newName}"
 `);
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
   logger.debug(`[DEBUG renameSymbol] Sending textDocument/rename request
 `);
   const method = "textDocument/rename";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(method, {
     textDocument: { uri: pathToUri(filePath) },
     position,
@@ -29110,33 +29303,12 @@ async function renameSymbol(serverState, filePath, position, newName) {
   }, timeout);
   logger.debug(`[DEBUG renameSymbol] Result type: ${typeof result}, hasChanges: ${result && typeof result === "object" && "changes" in result}, hasDocumentChanges: ${result && typeof result === "object" && "documentChanges" in result}
 `);
-  if (result && typeof result === "object") {
-    if ("changes" in result) {
-      const workspaceEdit = result;
-      const changeCount = Object.keys(workspaceEdit.changes || {}).length;
-      logger.debug(`[DEBUG renameSymbol] WorkspaceEdit has changes for ${changeCount} files
-`);
-      return workspaceEdit;
+  if (isRecord(result)) {
+    if (result.changes !== undefined) {
+      return { changes: parseChangesRecord(result.changes) };
     }
-    if ("documentChanges" in result) {
-      const workspaceEdit = result;
-      logger.debug(`[DEBUG renameSymbol] WorkspaceEdit has documentChanges with ${workspaceEdit.documentChanges?.length || 0} entries
-`);
-      const changes = {};
-      if (workspaceEdit.documentChanges) {
-        for (const change of workspaceEdit.documentChanges) {
-          if (change.textDocument && change.edits) {
-            const uri = change.textDocument.uri;
-            if (!changes[uri]) {
-              changes[uri] = [];
-            }
-            changes[uri].push(...change.edits);
-            logger.debug(`[DEBUG renameSymbol] Added ${change.edits.length} edits for ${uri}
-`);
-          }
-        }
-      }
-      return { changes };
+    if (result.documentChanges !== undefined && Array.isArray(result.documentChanges)) {
+      return { changes: parseDocumentChanges(result.documentChanges) };
     }
   }
   logger.debug(`[DEBUG renameSymbol] No rename changes available
@@ -29146,10 +29318,8 @@ async function renameSymbol(serverState, filePath, position, newName) {
 async function getDocumentSymbols(serverState, filePath) {
   logger.debug(`[DEBUG] Requesting documentSymbol for: ${filePath}
 `);
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
   const method = "textDocument/documentSymbol";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(method, {
     textDocument: { uri: pathToUri(filePath) }
   }, timeout);
@@ -29165,8 +29335,11 @@ async function getDocumentSymbols(serverState, filePath) {
     logger.debug(`[DEBUG] documentSymbol returned unexpected result: ${JSON.stringify(result)}
 `);
   }
-  if (Array.isArray(result)) {
+  if (isDocumentSymbolArray(result)) {
     return result;
+  }
+  if (Array.isArray(result)) {
+    return result.filter(isSymbolInformationLike);
   }
   return [];
 }
@@ -29298,14 +29471,13 @@ async function getDiagnostics(serverState, filePath) {
     });
     logger.debug(`[DEBUG getDiagnostics] Result type: ${typeof result}, has kind: ${result && typeof result === "object" && "kind" in result}
 `);
-    if (result && typeof result === "object" && "kind" in result) {
-      const report = result;
-      if (report.kind === "full" && report.items) {
-        logger.debug(`[DEBUG getDiagnostics] Full report with ${report.items.length} diagnostics
+    if (isRecord(result) && typeof result.kind === "string") {
+      if (result.kind === "full" && Array.isArray(result.items)) {
+        logger.debug(`[DEBUG getDiagnostics] Full report with ${result.items.length} diagnostics
 `);
-        return report.items;
+        return result.items.filter(isDiagnostic);
       }
-      if (report.kind === "unchanged") {
+      if (result.kind === "unchanged") {
         logger.debug(`[DEBUG getDiagnostics] Unchanged report (no new diagnostics)
 `);
         return [];
@@ -29353,15 +29525,13 @@ async function getDiagnostics(serverState, filePath) {
 async function hover(serverState, filePath, position) {
   logger.debug(`[DEBUG hover] Requesting hover for ${filePath} at ${position.line}:${position.character}
 `);
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
   const method = "textDocument/hover";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
-  const result = await serverState.transport.sendRequest(method, {
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(serverState, method, {
     textDocument: { uri: pathToUri(filePath) },
     position
   }, timeout);
-  if (result && typeof result === "object" && "contents" in result) {
+  if (isHoverResult(result)) {
     return result;
   }
   return null;
@@ -29369,75 +29539,244 @@ async function hover(serverState, filePath, position) {
 async function workspaceSymbol(serverState, query) {
   logger.debug(`[DEBUG workspaceSymbol] Searching for "${query}"
 `);
-  await serverState.initializationPromise;
   const method = "workspace/symbol";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, { query }, timeout);
   if (Array.isArray(result)) {
-    return result;
+    return result.filter(isSymbolInformationLike);
   }
   return [];
 }
 async function findImplementation(serverState, filePath, position) {
   logger.debug(`[DEBUG findImplementation] Requesting implementation for ${filePath} at ${position.line}:${position.character}
 `);
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
   const method = "textDocument/implementation";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(method, {
     textDocument: { uri: pathToUri(filePath) },
     position
   }, timeout);
   if (Array.isArray(result)) {
-    return result.map((loc) => ({
+    return result.filter(isLocation).map((loc) => ({
       uri: loc.uri,
       range: loc.range
     }));
   }
-  if (result && typeof result === "object" && "uri" in result) {
-    const location = result;
-    return [{ uri: location.uri, range: location.range }];
+  if (isLocation(result)) {
+    return [{ uri: result.uri, range: result.range }];
   }
   return [];
 }
 async function prepareCallHierarchy(serverState, filePath, position) {
   logger.debug(`[DEBUG prepareCallHierarchy] Requesting call hierarchy for ${filePath} at ${position.line}:${position.character}
 `);
-  await serverState.initializationPromise;
-  await serverState.documentManager.ensureOpen(filePath);
   const method = "textDocument/prepareCallHierarchy";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method, filePath);
   const result = await serverState.transport.sendRequest(method, {
     textDocument: { uri: pathToUri(filePath) },
     position
   }, timeout);
   if (Array.isArray(result)) {
-    return result;
+    return result.filter(isCallHierarchyItemLike);
   }
   return [];
 }
 async function incomingCalls(serverState, item) {
   logger.debug(`[DEBUG incomingCalls] Requesting incoming calls for ${item.name}
 `);
-  await serverState.initializationPromise;
   const method = "callHierarchy/incomingCalls";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, { item }, timeout);
   if (Array.isArray(result)) {
-    return result;
+    return result.filter(isIncomingCall);
   }
   return [];
 }
 async function outgoingCalls(serverState, item) {
   logger.debug(`[DEBUG outgoingCalls] Requesting outgoing calls for ${item.name}
 `);
-  await serverState.initializationPromise;
   const method = "callHierarchy/outgoingCalls";
-  const timeout = serverState.adapter?.getTimeout?.(method) ?? 30000;
+  const timeout = await prepareOp(serverState, method);
   const result = await serverState.transport.sendRequest(method, { item }, timeout);
   if (Array.isArray(result)) {
+    return result.filter(isOutgoingCall);
+  }
+  return [];
+}
+async function sendRequestWithRetry(serverState, method, params, timeout) {
+  try {
+    return await serverState.transport.sendRequest(method, params, timeout);
+  } catch (error) {
+    const code = getErrorCode(error);
+    const message = error instanceof Error ? error.message.toLowerCase() : "";
+    const contentModified = code === -32801 || message.includes("content modified");
+    if (!contentModified) {
+      throw error;
+    }
+    logger.debug(`[DEBUG sendRequestWithRetry] Retrying ${method} after content-modified cancellation
+`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return serverState.transport.sendRequest(method, params, timeout);
+  }
+}
+async function getCompletions(serverState, filePath, position) {
+  logger.debug(`[DEBUG getCompletions] Requesting completions for ${filePath} at ${position.line}:${position.character}
+`);
+  const method = "textDocument/completion";
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(serverState, method, {
+    textDocument: { uri: pathToUri(filePath) },
+    position
+  }, timeout);
+  return parseCompletionItems(result);
+}
+async function getSignatureHelp(serverState, filePath, position) {
+  logger.debug(`[DEBUG getSignatureHelp] Requesting signature help for ${filePath} at ${position.line}:${position.character}
+`);
+  const method = "textDocument/signatureHelp";
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(serverState, method, {
+    textDocument: { uri: pathToUri(filePath) },
+    position
+  }, timeout);
+  if (isSignatureHelpResult(result)) {
     return result;
+  }
+  return null;
+}
+async function getCodeActions(serverState, filePath, range) {
+  logger.debug(`[DEBUG getCodeActions] Requesting code actions for ${filePath} at ${range.start.line}:${range.start.character}
+`);
+  const uri = pathToUri(filePath);
+  const allDiagnostics = await getDiagnostics(serverState, filePath);
+  const diagnostics = allDiagnostics.filter((diagnostic) => {
+    const { start, end } = diagnostic.range;
+    return start.line <= range.end.line && end.line >= range.start.line && (end.line > range.start.line || end.character >= range.start.character) && (start.line < range.end.line || start.character <= range.end.character);
+  });
+  const method = "textDocument/codeAction";
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(serverState, method, {
+    textDocument: { uri },
+    range,
+    context: { diagnostics }
+  }, timeout);
+  if (Array.isArray(result)) {
+    return result.filter(isCodeActionOrCommand);
+  }
+  return [];
+}
+async function resolveCodeAction(serverState, action) {
+  logger.debug(`[DEBUG resolveCodeAction] Resolving code action "${action.title}"
+`);
+  const method = "codeAction/resolve";
+  const timeout = await prepareOp(serverState, method);
+  const result = await sendRequestWithRetry(serverState, method, action, timeout);
+  if (isCodeActionResult(result)) {
+    return result;
+  }
+  return action;
+}
+async function executeCommand(serverState, command, args) {
+  logger.debug(`[DEBUG executeCommand] Executing "${command}"
+`);
+  if (serverState.adapter?.isCommandAllowed) {
+    if (!serverState.adapter.isCommandAllowed(command)) {
+      throw new Error(`Command "${command}" is not allowed for this server`);
+    }
+  }
+  const method = "workspace/executeCommand";
+  const timeout = await prepareOp(serverState, method);
+  return serverState.transport.sendRequest(method, { command, arguments: args }, timeout);
+}
+async function getInlayHints(serverState, filePath, range) {
+  logger.debug(`[DEBUG getInlayHints] Requesting inlay hints for ${filePath}
+`);
+  const method = "textDocument/inlayHint";
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(serverState, method, {
+    textDocument: { uri: pathToUri(filePath) },
+    range
+  }, timeout);
+  if (Array.isArray(result)) {
+    return parseInlayHintList(result);
+  }
+  return [];
+}
+async function getSemanticTokens(serverState, filePath, range) {
+  logger.debug(`[DEBUG getSemanticTokens] Requesting semantic tokens for ${filePath}${range ? " (range)" : " (full)"}
+`);
+  const method = range ? "textDocument/semanticTokens/range" : "textDocument/semanticTokens/full";
+  const timeout = await prepareOp(serverState, method, filePath);
+  const params = { textDocument: { uri: pathToUri(filePath) } };
+  if (range) {
+    params.range = range;
+  }
+  const result = await sendRequestWithRetry(serverState, method, params, timeout);
+  if (isSemanticTokensResult(result)) {
+    return result;
+  }
+  return null;
+}
+function decodeSemanticTokens(data, legend) {
+  const tokens = [];
+  let line = 0;
+  let character = 0;
+  for (let i = 0;i + 4 < data.length; i += 5) {
+    const deltaLine = data[i] ?? 0;
+    const deltaStart = data[i + 1] ?? 0;
+    const length = data[i + 2] ?? 0;
+    const typeIndex = data[i + 3] ?? 0;
+    const modifierBitset = data[i + 4] ?? 0;
+    line += deltaLine;
+    character = deltaLine === 0 ? character + deltaStart : deltaStart;
+    const modifiers = [];
+    for (let bit = 0;bit < legend.tokenModifiers.length; bit++) {
+      if ((modifierBitset & 1 << bit) !== 0) {
+        const modifier = legend.tokenModifiers[bit];
+        if (modifier) {
+          modifiers.push(modifier);
+        }
+      }
+    }
+    tokens.push({
+      line,
+      character,
+      length,
+      type: legend.tokenTypes[typeIndex] ?? `unknown(${typeIndex})`,
+      modifiers
+    });
+  }
+  return tokens;
+}
+async function prepareTypeHierarchy(serverState, filePath, position) {
+  logger.debug(`[DEBUG prepareTypeHierarchy] Requesting type hierarchy for ${filePath} at ${position.line}:${position.character}
+`);
+  const method = "textDocument/prepareTypeHierarchy";
+  const timeout = await prepareOp(serverState, method, filePath);
+  const result = await sendRequestWithRetry(serverState, method, {
+    textDocument: { uri: pathToUri(filePath) },
+    position
+  }, timeout);
+  if (Array.isArray(result)) {
+    return parseTypeHierarchyItems(result);
+  }
+  return [];
+}
+async function typeHierarchySupertypes(serverState, item) {
+  const method = "typeHierarchy/supertypes";
+  const timeout = await prepareOp(serverState, method);
+  const result = await sendRequestWithRetry(serverState, method, { item }, timeout);
+  if (Array.isArray(result)) {
+    return parseTypeHierarchyItems(result);
+  }
+  return [];
+}
+async function typeHierarchySubtypes(serverState, item) {
+  const method = "typeHierarchy/subtypes";
+  const timeout = await prepareOp(serverState, method);
+  const result = await sendRequestWithRetry(serverState, method, { item }, timeout);
+  if (Array.isArray(result)) {
+    return parseTypeHierarchyItems(result);
   }
   return [];
 }
@@ -29449,8 +29788,74 @@ import { spawn as spawn2 } from "node:child_process";
 // src/version.ts
 import { createRequire as createRequire2 } from "node:module";
 var require2 = createRequire2(import.meta.url);
-var pkg = require2("../package.json");
-var VERSION = pkg.version;
+function readVersion(value) {
+  if (typeof value === "object" && value !== null && "version" in value) {
+    const version = value.version;
+    if (typeof version === "string") {
+      return version;
+    }
+  }
+  throw new Error('package.json is missing a string "version" field');
+}
+var VERSION = readVersion(require2("../package.json"));
+
+// src/lsp/adapters/oxc.ts
+function getWorkspaceUri(value) {
+  return isRecord(value) && typeof value.workspaceUri === "string" ? value.workspaceUri : undefined;
+}
+
+class OxcAdapter {
+  name = "oxc";
+  matches(config) {
+    return config.command.some((c) => c.includes("oxlint") || c.includes("oxc_language_server"));
+  }
+  customizeInitializeParams(params) {
+    if (Array.isArray(params.initializationOptions)) {
+      return params;
+    }
+    return {
+      ...params,
+      initializationOptions: [
+        { workspaceUri: params.rootUri, options: params.initializationOptions ?? {} }
+      ]
+    };
+  }
+  handleRequest(method, params, state) {
+    if (method === "workspace/configuration") {
+      const items = isRecord(params) && Array.isArray(params.items) ? params.items : [];
+      const staticOptions = state.config.initializationOptions;
+      const fallbackUri = pathToUri(state.config.rootDir || process.cwd());
+      const result = items.map((item) => {
+        if (Array.isArray(staticOptions)) {
+          const scopeUri = isRecord(item) && typeof item.scopeUri === "string" ? item.scopeUri : undefined;
+          return staticOptions.find((entry) => getWorkspaceUri(entry) !== undefined && getWorkspaceUri(entry) === scopeUri) ?? staticOptions[0] ?? null;
+        }
+        return { workspaceUri: getWorkspaceUri(item) ?? fallbackUri, options: staticOptions ?? {} };
+      });
+      return Promise.resolve(result);
+    }
+    return Promise.reject(new Error(`Unhandled request: ${method}`));
+  }
+  getTimeout(method) {
+    const timeouts = {
+      "textDocument/diagnostic": 60000,
+      "textDocument/codeAction": 30000,
+      "workspace/executeCommand": 120000
+    };
+    return timeouts[method];
+  }
+}
+
+// src/lsp/adapters/pgls.ts
+class PglsAdapter {
+  name = "pgls";
+  matches(config) {
+    return config.command.some((c) => c.includes("postgres-language-server"));
+  }
+  isCommandAllowed(command) {
+    return command === "pgls.invalidateSchemaCache";
+  }
+}
 
 // src/lsp/adapters/pyright.ts
 class PyrightAdapter {
@@ -29478,6 +29883,56 @@ class PyrightAdapter {
   }
 }
 
+// src/lsp/adapters/rust-analyzer.ts
+class RustAnalyzerAdapter {
+  name = "rust-analyzer";
+  matches(config) {
+    return config.command.some((c) => c.includes("rust-analyzer"));
+  }
+  getTimeout(method) {
+    const timeouts = {
+      "textDocument/definition": 120000,
+      "textDocument/references": 120000,
+      "textDocument/rename": 120000,
+      "textDocument/documentSymbol": 60000,
+      "textDocument/completion": 60000,
+      "textDocument/hover": 60000,
+      "textDocument/signatureHelp": 60000,
+      "textDocument/codeAction": 120000,
+      "codeAction/resolve": 60000,
+      "textDocument/inlayHint": 60000,
+      "textDocument/semanticTokens/full": 120000,
+      "textDocument/semanticTokens/range": 60000,
+      "textDocument/prepareCallHierarchy": 120000,
+      "callHierarchy/incomingCalls": 120000,
+      "callHierarchy/outgoingCalls": 120000,
+      "workspace/symbol": 120000
+    };
+    return timeouts[method];
+  }
+}
+
+// src/lsp/adapters/typescript.ts
+class TypescriptLanguageServerAdapter {
+  name = "typescript-language-server";
+  matches(config) {
+    return config.command.some((c) => c.includes("typescript-language-server"));
+  }
+  getTimeout(method) {
+    const timeouts = {
+      "textDocument/completion": 90000,
+      "textDocument/documentSymbol": 60000,
+      "textDocument/references": 60000,
+      "textDocument/rename": 60000,
+      "textDocument/definition": 45000,
+      "textDocument/codeAction": 45000,
+      "textDocument/signatureHelp": 45000,
+      "workspace/symbol": 90000
+    };
+    return timeouts[method];
+  }
+}
+
 // src/lsp/adapters/vue.ts
 init_logger();
 
@@ -29486,10 +29941,13 @@ class VueLanguageServerAdapter {
   matches(config) {
     return config.command.some((c) => c.includes("vue-language-server") || c.includes("@vue/language-server"));
   }
-  handleRequest(method, params, state) {
+  handleRequest(method, params) {
     if (method === "tsserver/request") {
-      const requestParams = params;
-      const [id, requestType] = requestParams;
+      const id = Array.isArray(params) && typeof params[0] === "number" ? params[0] : undefined;
+      const requestType = Array.isArray(params) && typeof params[1] === "string" ? params[1] : undefined;
+      if (id === undefined || requestType === undefined) {
+        return Promise.reject(new Error("Invalid tsserver/request params"));
+      }
       logger.debug(`[DEBUG VueAdapter] Handling tsserver/request: ${requestType} (id: ${id})
 `);
       if (requestType === "_vue:projectInfo") {
@@ -29522,7 +29980,11 @@ class AdapterRegistry {
   constructor() {
     this.adapters = [
       new VueLanguageServerAdapter,
-      new PyrightAdapter
+      new PyrightAdapter,
+      new RustAnalyzerAdapter,
+      new OxcAdapter,
+      new PglsAdapter,
+      new TypescriptLanguageServerAdapter
     ];
   }
   getAdapter(config) {
@@ -29699,13 +30161,23 @@ function getLanguageId(filePath) {
 
 // src/lsp/json-rpc.ts
 init_logger();
+function parseContentLength(header) {
+  for (const line of header.split(`\r
+`)) {
+    if (line.startsWith("Content-Length:")) {
+      const value = Number.parseInt(line.slice("Content-Length:".length).trim(), 10);
+      return Number.isFinite(value) ? value : null;
+    }
+  }
+  return null;
+}
 
 class JsonRpcTransport {
   process;
   onMessage;
   nextId = 1;
   pendingRequests = new Map;
-  buffer = "";
+  buffer = Buffer.alloc(0);
   constructor(process3, onMessage) {
     this.process = process3;
     this.onMessage = onMessage;
@@ -29713,39 +30185,39 @@ class JsonRpcTransport {
   }
   setupStdoutHandler() {
     this.process.stdout?.on("data", (data) => {
-      this.buffer += data.toString();
-      while (this.buffer.includes(`\r
-\r
-`)) {
+      const chunk = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+      this.buffer = Buffer.concat([this.buffer, chunk]);
+      while (true) {
         const headerEndIndex = this.buffer.indexOf(`\r
 \r
 `);
-        const headerPart = this.buffer.substring(0, headerEndIndex);
-        const contentLengthMatch = headerPart.match(/Content-Length: (\d+)/);
-        if (contentLengthMatch?.[1]) {
-          const contentLength = Number.parseInt(contentLengthMatch[1]);
-          const messageStart = headerEndIndex + 4;
-          if (this.buffer.length >= messageStart + contentLength) {
-            const messageContent = this.buffer.substring(messageStart, messageStart + contentLength);
-            this.buffer = this.buffer.substring(messageStart + contentLength);
-            try {
-              const message = JSON.parse(messageContent);
-              this.handleIncoming(message);
-            } catch (error) {
-              logger.error(`Failed to parse LSP message: ${error}
+        if (headerEndIndex === -1) {
+          break;
+        }
+        const headerPart = this.buffer.toString("utf8", 0, headerEndIndex);
+        const contentLength = parseContentLength(headerPart);
+        if (contentLength === null) {
+          this.buffer = this.buffer.subarray(headerEndIndex + 4);
+          continue;
+        }
+        const messageStart = headerEndIndex + 4;
+        if (this.buffer.length < messageStart + contentLength) {
+          break;
+        }
+        const messageContent = this.buffer.toString("utf8", messageStart, messageStart + contentLength);
+        this.buffer = this.buffer.subarray(messageStart + contentLength);
+        try {
+          const message = JSON.parse(messageContent);
+          this.handleIncoming(message);
+        } catch (error) {
+          logger.error(`Failed to parse LSP message: ${error}
 `);
-            }
-          } else {
-            break;
-          }
-        } else {
-          this.buffer = this.buffer.substring(headerEndIndex + 4);
         }
       }
     });
   }
   handleIncoming(message) {
-    if (message.id && this.pendingRequests.has(message.id)) {
+    if (message.method === undefined && message.id !== undefined && this.pendingRequests.has(message.id)) {
       const request = this.pendingRequests.get(message.id);
       if (!request)
         return;
@@ -29756,6 +30228,7 @@ class JsonRpcTransport {
       } else {
         resolve(message.result);
       }
+      return;
     }
     if (message.method) {
       this.onMessage(message);
@@ -29824,12 +30297,19 @@ var WINDOWS_TERMINATION_TIMEOUT_MS = 750;
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
+function errorCode(error) {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code = error.code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return;
+}
 function isPosixProcessGroupAlive(processId) {
   try {
     process.kill(-processId, 0);
     return true;
   } catch (error) {
-    return error.code !== "ESRCH";
+    return errorCode(error) !== "ESRCH";
   }
 }
 function isProcessTreeAlive(childProcess, processId) {
@@ -29914,7 +30394,7 @@ function parseWindowsProcessSnapshot(output) {
     const values = Array.isArray(parsed) ? parsed : [parsed];
     const processes = [];
     for (const value of values) {
-      if (typeof value !== "object" || value === null) {
+      if (!isRecord(value)) {
         continue;
       }
       const record = value;
@@ -30018,7 +30498,7 @@ async function signalProcessTree(childProcess, processId, signal) {
   try {
     process.kill(-processId, signal);
   } catch (error) {
-    if (error.code !== "ESRCH") {
+    if (errorCode(error) !== "ESRCH") {
       throw error;
     }
   }
@@ -30086,7 +30566,327 @@ async function terminateProcessTree(childProcess, gracefulShutdown, gracefulExit
   await waitForProcessTreeExit(childProcess, processId, KILL_TIMEOUT_MS);
 }
 
+// src/file-editor.ts
+init_logger();
+import {
+  copyFileSync,
+  existsSync as existsSync2,
+  lstatSync,
+  readFileSync as readFileSync4,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from "node:fs";
+function normalizeWorkspaceEdit(workspaceEdit) {
+  const changes = { ...workspaceEdit.changes };
+  for (const documentChange of workspaceEdit.documentChanges ?? []) {
+    if (documentChange.textDocument?.uri && documentChange.edits) {
+      const uri = documentChange.textDocument.uri;
+      changes[uri] = [...changes[uri] ?? [], ...documentChange.edits];
+    }
+  }
+  return changes;
+}
+async function applyWorkspaceEdit(workspaceEdit, options = {}) {
+  const {
+    createBackups = true,
+    validateBeforeApply = true,
+    backupSuffix = ".bak",
+    lspClient
+  } = options;
+  const backups = [];
+  const filesModified = [];
+  const changes = normalizeWorkspaceEdit(workspaceEdit);
+  if (Object.keys(changes).length === 0) {
+    return {
+      success: true,
+      filesModified: [],
+      backupFiles: []
+    };
+  }
+  try {
+    for (const [uri] of Object.entries(changes)) {
+      const filePath = uriToPath(uri);
+      if (!existsSync2(filePath)) {
+        throw new Error(`File does not exist: ${filePath}`);
+      }
+      const stats = lstatSync(filePath);
+      if (stats.isSymbolicLink()) {
+        try {
+          const realPath = realpathSync(filePath);
+          const targetStats = statSync(realPath);
+          if (!targetStats.isFile()) {
+            throw new Error(`Symlink target is not a file: ${realPath}`);
+          }
+        } catch (error) {
+          throw new Error(`Cannot resolve symlink ${filePath}: ${error}`, { cause: error });
+        }
+      } else if (!stats.isFile()) {
+        throw new Error(`Not a file: ${filePath}`);
+      }
+      try {
+        readFileSync4(filePath, "utf-8");
+      } catch (error) {
+        throw new Error(`Cannot read file: ${filePath} - ${error}`, { cause: error });
+      }
+    }
+    for (const [uri, edits] of Object.entries(changes)) {
+      const originalPath = uriToPath(uri);
+      let targetPath = originalPath;
+      const originalStats = lstatSync(originalPath);
+      if (originalStats.isSymbolicLink()) {
+        targetPath = realpathSync(originalPath);
+        logger.debug(`Editing symlink target: ${targetPath} (via ${originalPath})
+`);
+      }
+      const originalContent = readFileSync4(targetPath, "utf-8");
+      const backup = {
+        originalPath,
+        targetPath,
+        originalContent
+      };
+      if (createBackups) {
+        const backupPath = targetPath + backupSuffix;
+        copyFileSync(targetPath, backupPath);
+        backup.backupPath = backupPath;
+      }
+      backups.push(backup);
+      const modifiedContent = applyEditsToContent(originalContent, edits, validateBeforeApply);
+      const tempPath = `${targetPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      writeFileSync(tempPath, modifiedContent, "utf-8");
+      try {
+        renameSync(tempPath, targetPath);
+      } catch (error) {
+        try {
+          if (existsSync2(tempPath)) {
+            unlinkSync(tempPath);
+          }
+        } catch {}
+        throw error;
+      }
+      filesModified.push(originalPath);
+      if (lspClient) {
+        await lspClient.syncFileContent(originalPath);
+      }
+    }
+    return {
+      success: true,
+      filesModified,
+      backupFiles: backups.filter((b) => !!b.backupPath).map((b) => b.backupPath)
+    };
+  } catch (error) {
+    for (const backup of backups) {
+      try {
+        writeFileSync(backup.targetPath, backup.originalContent, "utf-8");
+      } catch (rollbackError) {
+        console.error(`Failed to rollback ${backup.targetPath}:`, rollbackError);
+      }
+    }
+    for (const backup of backups) {
+      if (backup.backupPath) {
+        try {
+          if (existsSync2(backup.backupPath)) {
+            unlinkSync(backup.backupPath);
+          }
+        } catch (cleanupError) {
+          console.error(`Failed to clean up backup ${backup.backupPath}:`, cleanupError);
+        }
+      }
+    }
+    return {
+      success: false,
+      filesModified: [],
+      backupFiles: [],
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
+}
+function applyEditsToContent(content, edits, validate) {
+  const lineEnding = content.includes(`\r
+`) ? `\r
+` : `
+`;
+  const lines = content.split(/\r?\n/);
+  const sortedEdits = [...edits].sort((a, b) => {
+    if (a.range.start.line !== b.range.start.line) {
+      return b.range.start.line - a.range.start.line;
+    }
+    return b.range.start.character - a.range.start.character;
+  });
+  for (const edit of sortedEdits) {
+    const { start, end } = edit.range;
+    if (validate) {
+      if (start.line < 0 || start.line >= lines.length) {
+        throw new Error(`Invalid start line ${start.line} (file has ${lines.length} lines)`);
+      }
+      if (end.line < 0 || end.line >= lines.length) {
+        throw new Error(`Invalid end line ${end.line} (file has ${lines.length} lines)`);
+      }
+      if (start.line > end.line || start.line === end.line && start.character > end.character) {
+        throw new Error(`Invalid range: start (${start.line}:${start.character}) is after end (${end.line}:${end.character})`);
+      }
+      const startLine = lines[start.line];
+      if (startLine !== undefined) {
+        if (start.character < 0 || start.character > startLine.length) {
+          throw new Error(`Invalid start character ${start.character} on line ${start.line} (line has ${startLine.length} characters)`);
+        }
+      }
+      const endLine = lines[end.line];
+      if (endLine !== undefined) {
+        if (end.character < 0 || end.character > endLine.length) {
+          throw new Error(`Invalid end character ${end.character} on line ${end.line} (line has ${endLine.length} characters)`);
+        }
+      }
+    }
+    if (start.line === end.line) {
+      const line = lines[start.line];
+      if (line !== undefined) {
+        lines[start.line] = line.substring(0, start.character) + edit.newText + line.substring(end.character);
+      }
+    } else {
+      const startLine = lines[start.line];
+      const endLine = lines[end.line];
+      if (startLine !== undefined && endLine !== undefined) {
+        const newLine = startLine.substring(0, start.character) + edit.newText + endLine.substring(end.character);
+        lines.splice(start.line, end.line - start.line + 1, newLine);
+      }
+    }
+  }
+  return lines.join(lineEnding);
+}
+
+// src/lsp/reverse-requests.ts
+init_logger();
+function parseRegistrations(params) {
+  if (!isRecord(params) || !Array.isArray(params.registrations)) {
+    return [];
+  }
+  return params.registrations.filter((entry) => isRecord(entry) && typeof entry.method === "string" && typeof entry.id === "string");
+}
+function parseUnregistrations(params) {
+  if (!isRecord(params) || !Array.isArray(params.unregisterations)) {
+    return [];
+  }
+  return params.unregisterations.filter((entry) => isRecord(entry) && typeof entry.method === "string" && typeof entry.id === "string");
+}
+function parseConfigurationItems(params) {
+  if (!isRecord(params) || !Array.isArray(params.items)) {
+    return [];
+  }
+  return params.items.filter((entry) => isRecord(entry));
+}
+function parseWorkspaceEdit(params) {
+  if (!isRecord(params) || !isRecord(params.edit)) {
+    return null;
+  }
+  return params.edit;
+}
+async function handleReverseRequest(method, params, state) {
+  switch (method) {
+    case "client/registerCapability": {
+      if (!state.dynamicCapabilities) {
+        state.dynamicCapabilities = new Map;
+      }
+      for (const registration of parseRegistrations(params)) {
+        state.dynamicCapabilities.set(registration.method, registration.registerOptions ?? true);
+        logger.debug(`[reverseRequest] ${state.config.command.join(" ")} dynamically registered ${registration.method}
+`);
+      }
+      return { handled: true, result: null };
+    }
+    case "client/unregisterCapability": {
+      for (const unregistration of parseUnregistrations(params)) {
+        state.dynamicCapabilities?.delete(unregistration.method);
+      }
+      return { handled: true, result: null };
+    }
+    case "workspace/configuration": {
+      const settings = extractSettings(state.config);
+      if (!settings) {
+        return { handled: false };
+      }
+      return {
+        handled: true,
+        result: parseConfigurationItems(params).map((item) => lookupSection(settings, item.section))
+      };
+    }
+    case "window/workDoneProgress/create":
+      return { handled: true, result: null };
+    case "workspace/applyEdit": {
+      const edit = parseWorkspaceEdit(params);
+      if (!edit) {
+        return {
+          handled: true,
+          result: { applied: false, failureReason: "workspace/applyEdit missing edit" }
+        };
+      }
+      try {
+        const result = await applyWorkspaceEdit(edit, { createBackups: false });
+        return {
+          handled: true,
+          result: {
+            applied: result.success,
+            ...result.error ? { failureReason: result.error } : {}
+          }
+        };
+      } catch (error) {
+        return {
+          handled: true,
+          result: {
+            applied: false,
+            failureReason: error instanceof Error ? error.message : String(error)
+          }
+        };
+      }
+    }
+    default:
+      return { handled: false };
+  }
+}
+function handleReverseNotification(method) {
+  return method === "$/cancelRequest";
+}
+function extractSettings(config) {
+  const options = config.initializationOptions;
+  if (isRecord(options) && isRecord(options.settings)) {
+    return options.settings;
+  }
+  return;
+}
+function lookupSection(settings, section) {
+  if (!section) {
+    return settings;
+  }
+  let current = settings;
+  for (const key of section.split(".")) {
+    if (!isRecord(current)) {
+      return null;
+    }
+    current = current[key];
+  }
+  return current ?? null;
+}
+
 // src/lsp/server-manager.ts
+function isDiagnosticLike(value) {
+  return isRecord(value) && isRecord(value.range) && typeof value.message === "string";
+}
+function parseCapabilities(initializeResult) {
+  if (isRecord(initializeResult) && isRecord(initializeResult.capabilities)) {
+    return initializeResult.capabilities;
+  }
+  return {};
+}
+function parsePublishDiagnosticsParams(params) {
+  if (!isRecord(params) || typeof params.uri !== "string") {
+    return null;
+  }
+  const diagnostics = Array.isArray(params.diagnostics) ? params.diagnostics.filter(isDiagnosticLike) : [];
+  return typeof params.version === "number" ? { uri: params.uri, diagnostics, version: params.version } : { uri: params.uri, diagnostics };
+}
+
 class ServerManager {
   servers = new Map;
   serversStarting = new Map;
@@ -30236,11 +31036,15 @@ class ServerManager {
             didClose: true
           },
           definition: { linkSupport: false },
+          typeDefinition: {},
+          implementation: {},
           references: {
             includeDeclaration: true,
             dynamicRegistration: false
           },
-          rename: { prepareSupport: false },
+          rename: { prepareSupport: true },
+          callHierarchy: {},
+          typeHierarchy: {},
           documentSymbol: {
             symbolKind: {
               valueSet: [
@@ -30276,11 +31080,113 @@ class ServerManager {
           },
           completion: {
             completionItem: {
-              snippetSupport: true
+              snippetSupport: true,
+              labelDetailsSupport: true,
+              resolveSupport: {
+                properties: ["documentation", "detail", "additionalTextEdits"]
+              }
+            },
+            completionItemKind: {
+              valueSet: [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25
+              ]
+            },
+            contextSupport: true
+          },
+          hover: { contentFormat: ["markdown", "plaintext"] },
+          signatureHelp: {
+            signatureInformation: {
+              parameterInformation: { labelOffsetSupport: true },
+              activeParameterSupport: true
             }
           },
-          hover: {},
-          signatureHelp: {},
+          codeAction: {
+            codeActionLiteralSupport: {
+              codeActionKind: {
+                valueSet: [
+                  "",
+                  "quickfix",
+                  "refactor",
+                  "refactor.extract",
+                  "refactor.inline",
+                  "refactor.rewrite",
+                  "source",
+                  "source.organizeImports",
+                  "source.fixAll"
+                ]
+              }
+            },
+            resolveSupport: { properties: ["edit", "command"] },
+            dataSupport: true
+          },
+          inlayHint: {},
+          semanticTokens: {
+            requests: { full: { delta: false }, range: true },
+            tokenTypes: [
+              "namespace",
+              "type",
+              "class",
+              "enum",
+              "interface",
+              "struct",
+              "typeParameter",
+              "parameter",
+              "variable",
+              "property",
+              "enumMember",
+              "event",
+              "function",
+              "method",
+              "macro",
+              "keyword",
+              "modifier",
+              "comment",
+              "string",
+              "number",
+              "regexp",
+              "operator",
+              "decorator"
+            ],
+            tokenModifiers: [
+              "declaration",
+              "definition",
+              "readonly",
+              "static",
+              "deprecated",
+              "abstract",
+              "async",
+              "modification",
+              "documentation",
+              "defaultLibrary"
+            ],
+            formats: ["relative"]
+          },
+          publishDiagnostics: { relatedInformation: true },
+          formatting: {},
           diagnostic: {
             dynamicRegistration: false,
             relatedDocumentSupport: false
@@ -30290,7 +31196,13 @@ class ServerManager {
           workspaceEdit: {
             documentChanges: true
           },
-          workspaceFolders: true
+          workspaceFolders: true,
+          configuration: true,
+          executeCommand: {},
+          symbol: {}
+        },
+        window: {
+          workDoneProgress: true
         }
       },
       rootUri: pathToUri(serverConfig.rootDir || process.cwd()),
@@ -30327,7 +31239,8 @@ class ServerManager {
     const ready = (async () => {
       try {
         const finalParams = adapter?.customizeInitializeParams ? adapter.customizeInitializeParams(initializeParams) : initializeParams;
-        await transport.sendRequest("initialize", finalParams);
+        const initializeResult = await transport.sendRequest("initialize", finalParams);
+        serverState.capabilities = parseCapabilities(initializeResult);
         transport.sendNotification("initialized", {});
         const INITIALIZATION_TIMEOUT = 3000;
         try {
@@ -30354,45 +31267,76 @@ class ServerManager {
     return { state: serverState, ready };
   }
   handleMessage(message, serverState) {
-    if (message.method && serverState) {
-      const { adapter } = serverState;
-      if (message.id && adapter?.handleRequest) {
-        adapter.handleRequest(message.method, message.params, serverState).then((result) => {
-          serverState.transport.sendMessage({
-            jsonrpc: "2.0",
-            id: message.id,
-            result
-          });
-        }).catch((error) => {
-          logger.debug(`[DEBUG handleMessage] Adapter did not handle request: ${message.method} - ${error}
-`);
-        });
+    if (!message.method || !serverState) {
+      return;
+    }
+    if (message.id !== undefined) {
+      this.respondToServerRequest(message.method, message.id, message.params, serverState);
+      return;
+    }
+    if (handleReverseNotification(message.method)) {
+      return;
+    }
+    const { adapter } = serverState;
+    if (adapter?.handleNotification) {
+      const handled = adapter.handleNotification(message.method, message.params, serverState);
+      if (handled) {
         return;
       }
-      if (!message.id && adapter?.handleNotification) {
-        const handled = adapter.handleNotification(message.method, message.params, serverState);
-        if (handled) {
-          return;
-        }
+    }
+    if (message.method === "initialized") {
+      logger.debug(`[DEBUG handleMessage] Received initialized notification from server
+`);
+      serverState.initialized = true;
+      const resolve = serverState.initializationResolve;
+      if (resolve) {
+        resolve();
+        serverState.initializationResolve = undefined;
       }
-      if (message.method === "initialized") {
-        logger.debug(`[DEBUG handleMessage] Received initialized notification from server
+    } else if (message.method === "textDocument/publishDiagnostics") {
+      const params = parsePublishDiagnosticsParams(message.params);
+      if (params?.uri) {
+        logger.debug(`[DEBUG handleMessage] Received publishDiagnostics for ${params.uri} with ${params.diagnostics?.length || 0} diagnostics${params.version !== undefined ? ` (version: ${params.version})` : ""}
 `);
-        serverState.initialized = true;
-        const resolve = serverState.initializationResolve;
-        if (resolve) {
-          resolve();
-          serverState.initializationResolve = undefined;
-        }
-      } else if (message.method === "textDocument/publishDiagnostics") {
-        const params = message.params;
-        if (params?.uri) {
-          logger.debug(`[DEBUG handleMessage] Received publishDiagnostics for ${params.uri} with ${params.diagnostics?.length || 0} diagnostics${params.version !== undefined ? ` (version: ${params.version})` : ""}
-`);
-          serverState.diagnosticsCache.update(params.uri, params.diagnostics || [], params.version);
-        }
+        serverState.diagnosticsCache.update(params.uri, params.diagnostics || [], params.version);
       }
     }
+  }
+  async respondToServerRequest(method, id, params, serverState) {
+    const respond = (result) => {
+      serverState.transport.sendMessage({ jsonrpc: "2.0", id, result });
+    };
+    try {
+      const generic = await handleReverseRequest(method, params, serverState);
+      if (generic.handled) {
+        respond(generic.result ?? null);
+        return;
+      }
+    } catch (error) {
+      logger.error(`[respondToServerRequest] Generic handler failed for ${method}: ${error}
+`);
+      respond(null);
+      return;
+    }
+    const { adapter } = serverState;
+    if (adapter?.handleRequest) {
+      adapter.handleRequest(method, params, serverState).then((result) => respond(result ?? null)).catch((error) => {
+        logger.debug(`[respondToServerRequest] Adapter did not handle request: ${method} - ${error}
+`);
+        respond(null);
+      });
+      return;
+    }
+    logger.debug(`[respondToServerRequest] No handler for server request: ${method}; responding with default
+`);
+    respond(this.defaultResponseFor(method, params));
+  }
+  defaultResponseFor(method, params) {
+    if (method === "workspace/configuration") {
+      const items = isRecord(params) && Array.isArray(params.items) ? params.items : [];
+      return items.map(() => null);
+    }
+    return null;
   }
   setupRestartTimer(serverState) {
     if (serverState.config.restartInterval && serverState.config.restartInterval > 0) {
@@ -30447,6 +31391,42 @@ class ServerManager {
   }
 }
 
+// src/lsp/server-selection.ts
+import { join, normalize, relative, win32 } from "node:path";
+function toAbsolute(path) {
+  const isAbsolutePath = win32.isAbsolute(path);
+  return normalize(isAbsolutePath ? path : join(process.cwd(), path));
+}
+function serverRootAbsolute(server) {
+  const root = server.rootDir ? normalize(server.rootDir) : ".";
+  const isAbsolute = win32.isAbsolute(root);
+  return normalize(isAbsolute ? root : join(process.cwd(), root));
+}
+function serverContainsFile(server, absoluteFilePath) {
+  return !relative(serverRootAbsolute(server), absoluteFilePath).startsWith("..");
+}
+function selectServersForFile(servers, filePath) {
+  const extension = filePath.split(".").pop();
+  if (!extension) {
+    return { primary: null, lint: [] };
+  }
+  const absoluteFilePath = toAbsolute(filePath);
+  const primaries = servers.filter((server) => server.extensions.includes(extension) && (server.role ?? "primary") === "primary");
+  let primary = primaries[0] ?? null;
+  let longestRootLength = -1;
+  for (const server of primaries) {
+    if (serverContainsFile(server, absoluteFilePath)) {
+      const length = serverRootAbsolute(server).length;
+      if (length > longestRootLength) {
+        longestRootLength = length;
+        primary = server;
+      }
+    }
+  }
+  const lint = servers.filter((server) => server.role === "lint" && server.extensions.includes(extension) && serverContainsFile(server, absoluteFilePath));
+  return { primary, lint };
+}
+
 // src/lsp-client.ts
 var WORKSPACE_SYMBOL_STARTUP_TIMEOUT_MS = 5000;
 
@@ -30457,49 +31437,11 @@ class LSPClient {
     this.config = loadConfig(configPath);
   }
   getServerForFile(filePath) {
-    const extension = filePath.split(".").pop();
-    if (!extension)
-      return null;
-    logger.debug(`Looking for server for extension: ${extension}
-`);
-    logger.debug(`Available servers: ${this.config.servers.map((s) => s.extensions.join(",")).join(" | ")}
-`);
-    const matchingServers = this.config.servers.filter((server2) => server2.extensions.includes(extension));
-    if (matchingServers.length === 0) {
-      logger.debug(`No server found for extension: ${extension}
-`);
-      return null;
-    }
-    if (matchingServers.length === 1) {
-      const server2 = matchingServers[0];
-      if (server2) {
-        logger.debug(`Found server for ${extension}: ${server2.command.join(" ")}
-`);
-      }
-      return server2 || null;
-    }
-    const isAbsolutePath = filePath.startsWith("/") || filePath.startsWith("\\") || /^[a-zA-Z]:/.test(filePath);
-    const absoluteFilePath = normalize(isAbsolutePath ? filePath : join(process.cwd(), filePath));
-    let bestMatch = null;
-    let longestRootLength = -1;
-    for (const server2 of matchingServers) {
-      const normalizedServerRoot = server2.rootDir ? normalize(server2.rootDir) : ".";
-      const isAbsolute = normalizedServerRoot.startsWith("/") || /^[a-zA-Z]:/.test(normalizedServerRoot);
-      const rootDir = normalize(isAbsolute ? normalizedServerRoot : join(process.cwd(), normalizedServerRoot));
-      const rel = relative(rootDir, absoluteFilePath);
-      if (!rel.startsWith("..")) {
-        if (rootDir.length > longestRootLength) {
-          longestRootLength = rootDir.length;
-          bestMatch = server2;
-        }
-      }
-    }
-    const server = bestMatch || matchingServers[0];
-    if (server) {
-      logger.debug(`Found server for ${extension}: ${server.command.join(" ")} (rootDir: ${server.rootDir || "."})
-`);
-    }
-    return server || null;
+    return selectServersForFile(this.config.servers, filePath).primary;
+  }
+  getServerConfigsForFile(filePath) {
+    const { primary, lint } = selectServersForFile(this.config.servers, filePath);
+    return primary ? [primary, ...lint] : lint;
   }
   async restartServers(extensions) {
     const restarted = [];
@@ -30542,18 +31484,14 @@ class LSPClient {
   }
   async syncFileContent(filePath) {
     try {
-      const serverState = await this.getServer(filePath);
-      if (!serverState.documentManager.isOpen(filePath)) {
-        logger.debug(`[syncFileContent] File not open, opening it first: ${filePath}
-`);
-        await serverState.documentManager.ensureOpen(filePath);
+      const serverStates = await this.getServerStatesForFile(filePath);
+      const fileContent = readFileSync5(filePath, "utf-8");
+      for (const serverState of serverStates) {
+        if (!serverState.documentManager.isOpen(filePath)) {
+          await serverState.documentManager.ensureOpen(filePath);
+        }
+        serverState.documentManager.sendChange(filePath, fileContent);
       }
-      logger.debug(`[syncFileContent] Syncing file: ${filePath}
-`);
-      const fileContent = readFileSync4(filePath, "utf-8");
-      serverState.documentManager.sendChange(filePath, fileContent);
-      logger.debug(`[syncFileContent] File synced: ${filePath}
-`);
     } catch (error) {
       logger.error(`[syncFileContent] Failed to sync file ${filePath}: ${error}
 `);
@@ -30569,6 +31507,21 @@ class LSPClient {
     logger.debug(`[getServer] Found server config: ${serverConfig.command.join(" ")}
 `);
     return this.serverManager.getServer(serverConfig);
+  }
+  async getServerStatesForFile(filePath) {
+    const configs = this.getServerConfigsForFile(filePath);
+    if (configs.length === 0) {
+      throw new Error(`No LSP server configured for file: ${filePath}`);
+    }
+    return Promise.all(configs.map((config) => this.serverManager.getServer(config)));
+  }
+  async getServerStateByDescription(filePath, server) {
+    const states = await this.getServerStatesForFile(filePath);
+    const match = states.find((state) => state.config.command.join(" ") === server);
+    if (!match) {
+      throw new Error(`Server "${server}" is not available for file: ${filePath}`);
+    }
+    return match;
   }
   async findDefinition(filePath, position) {
     const serverState = await this.getServer(filePath);
@@ -30593,8 +31546,24 @@ class LSPClient {
     return findSymbolsByName(serverState, filePath, symbolName, symbolKind);
   }
   async getDiagnostics(filePath) {
-    const serverState = await this.getServer(filePath);
-    return getDiagnostics(serverState, filePath);
+    const serverStates = await this.getServerStatesForFile(filePath);
+    const results = await Promise.allSettled(serverStates.map(async (serverState) => ({
+      server: serverState.config?.command?.join(" ") ?? "unknown",
+      diagnostics: await getDiagnostics(serverState, filePath)
+    })));
+    const merged = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") {
+        if (result.value.diagnostics.length > 0) {
+          merged.push(result.value);
+        }
+      } else {
+        const server = serverStates[index]?.config?.command?.join(" ") ?? "unknown";
+        logger.error(`[getDiagnostics] Failed for ${server}: ${result.reason}
+`);
+      }
+    }
+    return merged;
   }
   async hover(filePath, position) {
     const serverState = await this.getServer(filePath);
@@ -30633,9 +31602,97 @@ class LSPClient {
     const serverState = await this.getServer(filePath);
     return findImplementation(serverState, filePath, position);
   }
+  async getServerCapabilities(filePath) {
+    const serverState = await this.getServer(filePath);
+    await serverState.initializationPromise;
+    return getMergedCapabilities(serverState);
+  }
+  async serverSupportsCapability(filePath, capability) {
+    const serverState = await this.getServer(filePath);
+    await serverState.initializationPromise;
+    return serverSupports(serverState, capability);
+  }
   async prepareCallHierarchy(filePath, position) {
     const serverState = await this.getServer(filePath);
     return prepareCallHierarchy(serverState, filePath, position);
+  }
+  async getCompletions(filePath, position) {
+    const serverState = await this.getServer(filePath);
+    return getCompletions(serverState, filePath, position);
+  }
+  async getSignatureHelp(filePath, position) {
+    const serverState = await this.getServer(filePath);
+    return getSignatureHelp(serverState, filePath, position);
+  }
+  async getCodeActions(filePath, range) {
+    const serverStates = await this.getServerStatesForFile(filePath);
+    const results = await Promise.allSettled(serverStates.map(async (serverState) => {
+      const actions = await getCodeActions(serverState, filePath, range);
+      const server = serverState.config?.command?.join(" ") ?? "unknown";
+      return actions.map((action) => ({ server, action }));
+    }));
+    const merged = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") {
+        merged.push(...result.value);
+      } else {
+        const server = serverStates[index]?.config?.command?.join(" ") ?? "unknown";
+        logger.error(`[getCodeActions] Failed for ${server}: ${result.reason}
+`);
+      }
+    }
+    return merged;
+  }
+  async resolveCodeAction(server, filePath, action) {
+    const serverState = await this.getServerStateByDescription(filePath, server);
+    return resolveCodeAction(serverState, action);
+  }
+  async executeCommand(server, filePath, command, args) {
+    const serverState = await this.getServerStateByDescription(filePath, server);
+    return executeCommand(serverState, command, args);
+  }
+  async anyServerSupportsCapability(filePath, capability) {
+    const serverStates = await this.getServerStatesForFile(filePath);
+    for (const serverState of serverStates) {
+      await serverState.initializationPromise;
+      if (serverSupports(serverState, capability)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  async getInlayHints(filePath, range) {
+    const serverState = await this.getServer(filePath);
+    return getInlayHints(serverState, filePath, range);
+  }
+  async getSemanticTokens(filePath, range) {
+    const serverState = await this.getServer(filePath);
+    const capabilities = getMergedCapabilities(serverState);
+    const legend = getSemanticTokensLegend(capabilities);
+    if (!legend) {
+      return null;
+    }
+    const result = await getSemanticTokens(serverState, filePath, range);
+    if (!result) {
+      return null;
+    }
+    return decodeSemanticTokens(result.data, legend);
+  }
+  async prepareTypeHierarchy(filePath, position) {
+    const serverState = await this.getServer(filePath);
+    return prepareTypeHierarchy(serverState, filePath, position);
+  }
+  async typeHierarchySupertypes(item) {
+    const serverState = await this.getServer(uriToPath(item.uri));
+    return typeHierarchySupertypes(serverState, item);
+  }
+  async typeHierarchySubtypes(item) {
+    const serverState = await this.getServer(uriToPath(item.uri));
+    return typeHierarchySubtypes(serverState, item);
+  }
+  async describeServerForFile(filePath) {
+    const serverState = await this.getServer(filePath);
+    return serverState.config.command.join(" ");
   }
   async incomingCalls(item) {
     const filePath = uriToPath(item.uri);
@@ -30675,6 +31732,320 @@ function withWarning(warning, text) {
 
 ${text}` : text;
 }
+async function requireCapability(client, absolutePath, provider, feature) {
+  if (await client.serverSupportsCapability(absolutePath, provider)) {
+    return null;
+  }
+  const server = await client.describeServerForFile(absolutePath);
+  return textResult(`${server} does not support ${feature} (missing ${provider}).`);
+}
+function requireString(args, key) {
+  const value = args[key];
+  if (typeof value !== "string") {
+    throw new Error(`Invalid arguments: "${key}" must be a string`);
+  }
+  return value;
+}
+function requireNumber(args, key) {
+  const value = args[key];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`Invalid arguments: "${key}" must be a number`);
+  }
+  return value;
+}
+function optionalNumber(args, key) {
+  const value = args[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+function optionalString(args, key) {
+  const value = args[key];
+  return typeof value === "string" ? value : undefined;
+}
+function optionalBoolean(args, key) {
+  const value = args[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+function parseLineRangeArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const start_line = optionalNumber(args, "start_line");
+  const end_line = optionalNumber(args, "end_line");
+  const limit = optionalNumber(args, "limit");
+  return {
+    file_path: requireString(args, "file_path"),
+    ...start_line !== undefined ? { start_line } : {},
+    ...end_line !== undefined ? { end_line } : {},
+    ...limit !== undefined ? { limit } : {}
+  };
+}
+function optionalStringArray(args, key) {
+  const value = args[key];
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : undefined;
+}
+
+// src/tools/code-actions.ts
+var rangeSchemaProperties = {
+  file_path: { type: "string", description: "The path to the file" },
+  line: { type: "number", description: "The line number (1-indexed)" },
+  character: { type: "number", description: "The character position in the line (1-indexed)" },
+  end_line: {
+    type: "number",
+    description: "Optional end line for a range (1-indexed); defaults to line"
+  },
+  end_character: {
+    type: "number",
+    description: "Optional end character for a range (1-indexed); defaults to character"
+  }
+};
+function parseRangeArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const end_line = optionalNumber(args, "end_line");
+  const end_character = optionalNumber(args, "end_character");
+  return {
+    file_path: requireString(args, "file_path"),
+    line: requireNumber(args, "line"),
+    character: requireNumber(args, "character"),
+    ...end_line !== undefined ? { end_line } : {},
+    ...end_character !== undefined ? { end_character } : {}
+  };
+}
+function parseRunCodeActionArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const dryRun = args.dry_run === true;
+  const rangeArgs = parseRangeArgs(args);
+  return { title: requireString(args, "title"), dryRun, rangeArgs };
+}
+function toRange(args) {
+  const start = { line: args.line - 1, character: args.character - 1 };
+  const end = args.end_line !== undefined || args.end_character !== undefined ? {
+    line: (args.end_line ?? args.line) - 1,
+    character: (args.end_character ?? args.character) - 1
+  } : start;
+  return { start, end };
+}
+function isBareCommand(action) {
+  return "command" in action && typeof action.command === "string";
+}
+function shortServer(server) {
+  return server.split(" ")[0] ?? server;
+}
+function formatAction(sourced, index) {
+  const { action, server } = sourced;
+  const origin = ` {${shortServer(server)}}`;
+  if (isBareCommand(action)) {
+    return `${index + 1}. ${action.title} (command: ${action.command})${origin}`;
+  }
+  const kind = action.kind ? ` [${action.kind}]` : "";
+  const payload = action.edit ? "edit" : action.command ? `command: ${action.command.command}` : "lazy";
+  return `${index + 1}. ${action.title}${kind} (${payload})${origin}`;
+}
+var getCodeActionsTool = {
+  name: "get_code_actions",
+  description: "List code actions (quick fixes, refactors, source actions) available at a position or range. Actions from lint servers are included and tagged with their source.",
+  inputSchema: {
+    type: "object",
+    properties: rangeSchemaProperties,
+    required: ["file_path", "line", "character"]
+  },
+  handler: async (args, client) => {
+    const rangeArgs = parseRangeArgs(args);
+    const absolutePath = resolvePath(rangeArgs.file_path);
+    try {
+      if (!await client.anyServerSupportsCapability(absolutePath, "codeActionProvider")) {
+        const server = await client.describeServerForFile(absolutePath);
+        return textResult(`No server for ${rangeArgs.file_path} supports code actions (missing codeActionProvider; primary: ${server}).`);
+      }
+      const actions = await client.getCodeActions(absolutePath, toRange(rangeArgs));
+      if (actions.length === 0) {
+        return textResult(`No code actions available at ${rangeArgs.file_path}:${rangeArgs.line}:${rangeArgs.character}`);
+      }
+      const lines = actions.map((action, index) => formatAction(action, index));
+      return textResult(`Code actions at ${rangeArgs.file_path}:${rangeArgs.line}:${rangeArgs.character}:
+
+${lines.join(`
+`)}
+
+Apply one with run_code_action using its exact title.`);
+    } catch (error) {
+      return textResult(`Error getting code actions: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var runCodeActionTool = {
+  name: "run_code_action",
+  description: "Apply a code action identified by its exact title from get_code_actions. Resolves lazy actions, applies edits with rollback safety, or executes the action command on its originating server.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      ...rangeSchemaProperties,
+      title: {
+        type: "string",
+        description: "The exact action title from get_code_actions"
+      },
+      dry_run: {
+        type: "boolean",
+        description: "Preview what the action would do without applying (default false)"
+      }
+    },
+    required: ["file_path", "line", "character", "title"]
+  },
+  handler: async (args, client) => {
+    const { title, dryRun, rangeArgs } = parseRunCodeActionArgs(args);
+    const absolutePath = resolvePath(rangeArgs.file_path);
+    try {
+      if (!await client.anyServerSupportsCapability(absolutePath, "codeActionProvider")) {
+        const server2 = await client.describeServerForFile(absolutePath);
+        return textResult(`No server for ${rangeArgs.file_path} supports code actions (missing codeActionProvider; primary: ${server2}).`);
+      }
+      const actions = await client.getCodeActions(absolutePath, toRange(rangeArgs));
+      const match = actions.find((sourced) => sourced.action.title === title);
+      if (!match) {
+        const available = actions.slice(0, 10).map((sourced) => `  - ${sourced.action.title} {${shortServer(sourced.server)}}`).join(`
+`);
+        return textResult(`No code action titled "${title}" at this position. Available:
+${available || "  (none)"}`);
+      }
+      const { server } = match;
+      if (isBareCommand(match.action)) {
+        if (dryRun) {
+          return textResult(`Dry run: would execute command ${match.action.command} ("${title}").`);
+        }
+        await client.executeCommand(server, absolutePath, match.action.command, match.action.arguments);
+        return textResult(`Executed command ${match.action.command} ("${title}").`);
+      }
+      let action = match.action;
+      if (!action.edit && !action.command) {
+        const capabilities = await client.getServerCapabilities(absolutePath);
+        const provider = capabilities.codeActionProvider;
+        const canResolve = typeof provider === "object" && provider !== null && "resolveProvider" in provider && provider.resolveProvider === true;
+        if (canResolve) {
+          action = await client.resolveCodeAction(server, absolutePath, action);
+        }
+      }
+      const outcomes = [];
+      if (action.edit) {
+        if (dryRun) {
+          const fileCount = Object.keys(action.edit.changes ?? {}).length;
+          outcomes.push(`dry run: would apply edits to ${fileCount} file(s)`);
+        } else {
+          const result = await applyWorkspaceEdit(action.edit, { lspClient: client });
+          if (!result.success) {
+            return textResult(`Failed to apply code action "${title}": ${result.error}`);
+          }
+          outcomes.push(`applied edits to ${result.filesModified.length} file(s): ${result.filesModified.join(", ")}`);
+        }
+      }
+      if (action.command) {
+        if (dryRun) {
+          outcomes.push(`dry run: would execute command ${action.command.command}`);
+        } else {
+          await client.executeCommand(server, absolutePath, action.command.command, action.command.arguments);
+          outcomes.push(`executed command ${action.command.command}`);
+        }
+      }
+      if (outcomes.length === 0) {
+        return textResult(`Code action "${title}" has no edit or command to apply.`);
+      }
+      return textResult(`Code action "${title}" {${shortServer(server)}}: ${outcomes.join("; ")}.`);
+    } catch (error) {
+      return textResult(`Error running code action: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var codeActionTools = [getCodeActionsTool, runCodeActionTool];
+
+// src/tools/completion.ts
+function parseCompletionsArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const limit = optionalNumber(args, "limit");
+  return {
+    file_path: requireString(args, "file_path"),
+    line: requireNumber(args, "line"),
+    character: requireNumber(args, "character"),
+    ...limit !== undefined ? { limit } : {}
+  };
+}
+var COMPLETION_ITEM_KINDS = {
+  1: "text",
+  2: "method",
+  3: "function",
+  4: "constructor",
+  5: "field",
+  6: "variable",
+  7: "class",
+  8: "interface",
+  9: "module",
+  10: "property",
+  11: "unit",
+  12: "value",
+  13: "enum",
+  14: "keyword",
+  15: "snippet",
+  16: "color",
+  17: "file",
+  18: "reference",
+  19: "folder",
+  20: "enumMember",
+  21: "constant",
+  22: "struct",
+  23: "event",
+  24: "operator",
+  25: "typeParameter"
+};
+var getCompletionsTool = {
+  name: "get_completions",
+  description: "Get code completion suggestions at a specific position in a file.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "The path to the file" },
+      line: { type: "number", description: "The line number (1-indexed)" },
+      character: { type: "number", description: "The character position in the line (1-indexed)" },
+      limit: { type: "number", description: "Maximum completions to return (default 20)" }
+    },
+    required: ["file_path", "line", "character"]
+  },
+  handler: async (args, client) => {
+    const { file_path, line, character, limit } = parseCompletionsArgs(args);
+    const absolutePath = resolvePath(file_path);
+    try {
+      const unsupported = await requireCapability(client, absolutePath, "completionProvider", "completion");
+      if (unsupported) {
+        return unsupported;
+      }
+      const items = await client.getCompletions(absolutePath, {
+        line: line - 1,
+        character: character - 1
+      });
+      if (items.length === 0) {
+        return textResult(`No completions available at ${file_path}:${line}:${character}`);
+      }
+      const max = limit ?? 20;
+      const shown = items.slice(0, max);
+      const lines = shown.map((item, index) => {
+        const kind = item.kind ? COMPLETION_ITEM_KINDS[item.kind] ?? `kind:${item.kind}` : "unknown";
+        const detail = item.detail ? ` — ${item.detail}` : "";
+        return `${index + 1}. ${item.label} [${kind}]${detail}`;
+      });
+      const remaining = items.length > shown.length ? `
+… ${items.length - shown.length} more (increase limit to see them)` : "";
+      return textResult(`Completions at ${file_path}:${line}:${character}:
+
+${lines.join(`
+`)}${remaining}`);
+    } catch (error) {
+      return textResult(`Error getting completions: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var completionTools = [getCompletionsTool];
 
 // src/tools/diagnostics.ts
 var getDiagnosticsTool = {
@@ -30691,11 +32062,12 @@ var getDiagnosticsTool = {
     required: ["file_path"]
   },
   handler: async (args, client) => {
-    const { file_path } = args;
+    const file_path = requireString(args, "file_path");
     const absolutePath = resolvePath(file_path);
     try {
-      const diagnostics = await client.getDiagnostics(absolutePath);
-      if (diagnostics.length === 0) {
+      const serverDiagnostics = await client.getDiagnostics(absolutePath);
+      const total = serverDiagnostics.reduce((count, group) => count + group.diagnostics.length, 0);
+      if (total === 0) {
         return textResult(`No diagnostics found for ${file_path}. The file has no errors, warnings, or hints.`);
       }
       const severityMap = {
@@ -30704,17 +32076,23 @@ var getDiagnosticsTool = {
         3: "Information",
         4: "Hint"
       };
-      const diagnosticMessages = diagnostics.map((diag) => {
-        const severity = diag.severity ? severityMap[diag.severity] || "Unknown" : "Unknown";
-        const code = diag.code ? ` [${diag.code}]` : "";
-        const source = diag.source ? ` (${diag.source})` : "";
-        const { start, end } = diag.range;
-        return `• ${severity}${code}${source}: ${diag.message}
+      const sections = serverDiagnostics.map((group) => {
+        const messages = group.diagnostics.map((diag) => {
+          const severity = diag.severity ? severityMap[diag.severity] || "Unknown" : "Unknown";
+          const code = diag.code ? ` [${diag.code}]` : "";
+          const source = diag.source ? ` (${diag.source})` : "";
+          const { start, end } = diag.range;
+          return `• ${severity}${code}${source}: ${diag.message}
   Location: Line ${start.line + 1}, Column ${start.character + 1} to Line ${end.line + 1}, Column ${end.character + 1}`;
-      });
-      return textResult(`Found ${diagnostics.length} diagnostic${diagnostics.length === 1 ? "" : "s"} in ${file_path}:
+        });
+        return `Source: ${group.server}
+${messages.join(`
 
-${diagnosticMessages.join(`
+`)}`;
+      });
+      return textResult(`Found ${total} diagnostic${total === 1 ? "" : "s"} in ${file_path}:
+
+${sections.join(`
 
 `)}`);
     } catch (error) {
@@ -30747,7 +32125,9 @@ var getHoverTool = {
     required: ["file_path", "line", "character"]
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args;
+    const file_path = requireString(args, "file_path");
+    const line = requireNumber(args, "line");
+    const character = requireNumber(args, "character");
     const absolutePath = resolvePath(file_path);
     try {
       const result = await client.hover(absolutePath, {
@@ -30775,6 +32155,71 @@ ${hoverText}`);
 };
 var hoverTools = [getHoverTool];
 
+// src/tools/inlay-hints.ts
+import { readFileSync as readFileSync6 } from "node:fs";
+var INLAY_HINT_KINDS = {
+  1: "type",
+  2: "parameter"
+};
+var getInlayHintsTool = {
+  name: "get_inlay_hints",
+  description: "Get inlay hints (inferred types, parameter names) for a file or line range within it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "The path to the file" },
+      start_line: {
+        type: "number",
+        description: "First line to include (1-indexed); defaults to file start"
+      },
+      end_line: {
+        type: "number",
+        description: "Last line to include (1-indexed); defaults to file end"
+      },
+      limit: { type: "number", description: "Maximum hints to return (default 100)" }
+    },
+    required: ["file_path"]
+  },
+  handler: async (args, client) => {
+    const { file_path, start_line: startLine, end_line: endLine, limit } = parseLineRangeArgs(args);
+    const absolutePath = resolvePath(file_path);
+    try {
+      const unsupported = await requireCapability(client, absolutePath, "inlayHintProvider", "inlay hints");
+      if (unsupported) {
+        return unsupported;
+      }
+      const content = readFileSync6(absolutePath, "utf-8");
+      const contentLines = content.split(`
+`);
+      const first = Math.max(0, (startLine ?? 1) - 1);
+      const last = Math.min(contentLines.length - 1, (endLine ?? contentLines.length) - 1);
+      const hints = await client.getInlayHints(absolutePath, {
+        start: { line: first, character: 0 },
+        end: { line: last, character: contentLines[last]?.length ?? 0 }
+      });
+      if (hints.length === 0) {
+        return textResult(`No inlay hints in ${file_path} (lines ${first + 1}-${last + 1})`);
+      }
+      const max = limit ?? 100;
+      const shown = hints.slice(0, max);
+      const lines = shown.map((hint) => {
+        const label = Array.isArray(hint.label) ? hint.label.map((part) => part.value).join("") : hint.label;
+        const kind = hint.kind ? ` [${INLAY_HINT_KINDS[hint.kind] ?? hint.kind}]` : "";
+        return `${hint.position.line + 1}:${hint.position.character + 1} ${label}${kind}`;
+      });
+      const remaining = hints.length > shown.length ? `
+… ${hints.length - shown.length} more` : "";
+      return textResult(`Inlay hints in ${file_path} (lines ${first + 1}-${last + 1}):
+
+${lines.join(`
+`)}${remaining}`);
+    } catch (error) {
+      return textResult(`Error getting inlay hints: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var inlayHintTools = [getInlayHintsTool];
+
 // src/tools/navigation.ts
 init_logger();
 var findDefinitionTool = {
@@ -30799,7 +32244,9 @@ var findDefinitionTool = {
     required: ["file_path", "symbol_name"]
   },
   handler: async (args, client) => {
-    const { file_path, symbol_name, symbol_kind } = args;
+    const file_path = requireString(args, "file_path");
+    const symbol_name = requireString(args, "symbol_name");
+    const symbol_kind = optionalString(args, "symbol_kind");
     const absolutePath = resolvePath(file_path);
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
     const { matches: symbolMatches, warning } = result;
@@ -30864,12 +32311,10 @@ var findReferencesTool = {
     required: ["file_path", "symbol_name"]
   },
   handler: async (args, client) => {
-    const {
-      file_path,
-      symbol_name,
-      symbol_kind,
-      include_declaration = true
-    } = args;
+    const file_path = requireString(args, "file_path");
+    const symbol_name = requireString(args, "symbol_name");
+    const symbol_kind = optionalString(args, "symbol_kind");
+    const include_declaration = optionalBoolean(args, "include_declaration") ?? true;
     const absolutePath = resolvePath(file_path);
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
     const { matches: symbolMatches, warning } = result;
@@ -30885,7 +32330,7 @@ var findReferencesTool = {
           results.push(`Results for ${match.name} (${client.symbolKindToString(match.kind)}) at ${file_path}:${match.position.line + 1}:${match.position.character + 1}:
 ${locationResults}`);
         }
-      } catch (_error) {}
+      } catch {}
     }
     if (results.length === 0) {
       return textResult(withWarning(warning, `Found ${symbolMatches.length} symbol(s) but no references could be retrieved. Please ensure the language server is properly configured.`));
@@ -30917,7 +32362,9 @@ var findImplementationTool = {
     required: ["file_path", "line", "character"]
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args;
+    const file_path = requireString(args, "file_path");
+    const line = requireNumber(args, "line");
+    const character = requireNumber(args, "character");
     const absolutePath = resolvePath(file_path);
     try {
       const locations = await client.findImplementation(absolutePath, {
@@ -30942,185 +32389,432 @@ var navigationTools = [
   findImplementationTool
 ];
 
-// src/file-editor.ts
+// src/workers/rope-worker.ts
 init_logger();
-import {
-  copyFileSync,
-  existsSync as existsSync2,
-  lstatSync,
-  readFileSync as readFileSync5,
-  realpathSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync
-} from "node:fs";
-async function applyWorkspaceEdit(workspaceEdit, options = {}) {
-  const {
-    createBackups = true,
-    validateBeforeApply = true,
-    backupSuffix = ".bak",
-    lspClient
-  } = options;
-  const backups = [];
-  const filesModified = [];
-  if (!workspaceEdit.changes || Object.keys(workspaceEdit.changes).length === 0) {
-    return {
-      success: true,
-      filesModified: [],
-      backupFiles: []
-    };
-  }
-  try {
-    for (const [uri, edits] of Object.entries(workspaceEdit.changes)) {
-      const filePath = uriToPath(uri);
-      if (!existsSync2(filePath)) {
-        throw new Error(`File does not exist: ${filePath}`);
-      }
-      const stats = lstatSync(filePath);
-      if (stats.isSymbolicLink()) {
-        try {
-          const realPath = realpathSync(filePath);
-          const targetStats = statSync(realPath);
-          if (!targetStats.isFile()) {
-            throw new Error(`Symlink target is not a file: ${realPath}`);
-          }
-        } catch (error) {
-          throw new Error(`Cannot resolve symlink ${filePath}: ${error}`);
-        }
-      } else if (!stats.isFile()) {
-        throw new Error(`Not a file: ${filePath}`);
+import { spawn as spawn3 } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+var WORKER_PATH = fileURLToPath2(new URL("./rope_worker.py", import.meta.url));
+var REQUEST_TIMEOUT_MS = 120000;
+
+class RopeWorkerClient {
+  child = null;
+  pending = new Map;
+  nextId = 0;
+  stderrTail = [];
+  async request(method, params) {
+    this.ensureStarted();
+    const id = this.nextId++;
+    return new Promise((resolve2) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve2({
+          ok: false,
+          error: `rope worker request "${method}" timed out after ${REQUEST_TIMEOUT_MS}ms`
+        });
+      }, REQUEST_TIMEOUT_MS);
+      this.pending.set(id, { resolve: resolve2, timer });
+      const stdin = this.child?.stdin;
+      if (!stdin) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        resolve2({ ok: false, error: "rope worker is not running" });
+        return;
       }
       try {
-        readFileSync5(filePath, "utf-8");
-      } catch (error) {
-        throw new Error(`Cannot read file: ${filePath} - ${error}`);
-      }
-    }
-    for (const [uri, edits] of Object.entries(workspaceEdit.changes)) {
-      const originalPath = uriToPath(uri);
-      let targetPath = originalPath;
-      const originalStats = lstatSync(originalPath);
-      if (originalStats.isSymbolicLink()) {
-        targetPath = realpathSync(originalPath);
-        logger.debug(`Editing symlink target: ${targetPath} (via ${originalPath})
+        stdin.write(`${JSON.stringify({ id, method, params })}
 `);
-      }
-      const originalContent = readFileSync5(targetPath, "utf-8");
-      const backup = {
-        originalPath,
-        targetPath,
-        originalContent
-      };
-      if (createBackups) {
-        const backupPath = targetPath + backupSuffix;
-        copyFileSync(targetPath, backupPath);
-        backup.backupPath = backupPath;
-      }
-      backups.push(backup);
-      const modifiedContent = applyEditsToContent(originalContent, edits, validateBeforeApply);
-      const tempPath = `${targetPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      writeFileSync(tempPath, modifiedContent, "utf-8");
-      try {
-        renameSync(tempPath, targetPath);
       } catch (error) {
-        try {
-          if (existsSync2(tempPath)) {
-            unlinkSync(tempPath);
-          }
-        } catch {}
-        throw error;
+        this.pending.delete(id);
+        clearTimeout(timer);
+        resolve2({
+          ok: false,
+          error: `failed to write to rope worker: ${error instanceof Error ? error.message : String(error)}`
+        });
       }
-      filesModified.push(originalPath);
-      if (lspClient) {
-        await lspClient.syncFileContent(originalPath);
-      }
+    });
+  }
+  ensureStarted() {
+    if (this.child && this.child.exitCode === null) {
+      return;
     }
-    return {
-      success: true,
-      filesModified,
-      backupFiles: backups.filter((b) => !!b.backupPath).map((b) => b.backupPath)
-    };
-  } catch (error) {
-    for (const backup of backups) {
+    const command = process.env.CCLSP_ROPE_COMMAND || "uv";
+    const args = command === "uv" ? ["run", "--with", "rope", "python", WORKER_PATH] : [WORKER_PATH];
+    logger.debug(`[ropeWorker] Starting worker: ${command} ${args.join(" ")}
+`);
+    let child;
+    try {
+      child = spawn3(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      throw new Error(`Failed to start rope worker with "${command}": ${error instanceof Error ? error.message : String(error)}. Install uv (https://docs.astral.sh/uv/) or set CCLSP_ROPE_COMMAND to a python with rope installed.`, { cause: error });
+    }
+    this.child = child;
+    this.stderrTail = [];
+    const rl = createInterface({ input: child.stdout });
+    rl.on("line", (line) => {
+      let message;
       try {
-        writeFileSync(backup.targetPath, backup.originalContent, "utf-8");
-      } catch (rollbackError) {
-        console.error(`Failed to rollback ${backup.targetPath}:`, rollbackError);
+        message = JSON.parse(line);
+      } catch {
+        return;
       }
-    }
-    for (const backup of backups) {
-      if (backup.backupPath) {
-        try {
-          if (existsSync2(backup.backupPath)) {
-            unlinkSync(backup.backupPath);
-          }
-        } catch (cleanupError) {
-          console.error(`Failed to clean up backup ${backup.backupPath}:`, cleanupError);
-        }
+      const pendingRequest = message.id !== undefined ? this.pending.get(message.id) : undefined;
+      if (message.id === undefined || !pendingRequest) {
+        return;
       }
-    }
-    return {
-      success: false,
-      filesModified: [],
-      backupFiles: [],
-      error: error instanceof Error ? error.message : String(error)
+      this.pending.delete(message.id);
+      clearTimeout(pendingRequest.timer);
+      if (message.error !== undefined) {
+        pendingRequest.resolve({ ok: false, error: message.error, data: message.data });
+      } else {
+        pendingRequest.resolve({ ok: true, result: message.result ?? { files: [] } });
+      }
+    });
+    child.stderr?.on("data", (data) => {
+      const text = data.toString();
+      process.stderr.write(data);
+      this.stderrTail.push(text);
+      if (this.stderrTail.length > 20) {
+        this.stderrTail.shift();
+      }
+    });
+    const failAll = (reason) => {
+      for (const [id, pendingRequest] of this.pending) {
+        clearTimeout(pendingRequest.timer);
+        pendingRequest.resolve({ ok: false, error: reason });
+        this.pending.delete(id);
+      }
     };
+    child.on("error", (error) => {
+      logger.error(`[ropeWorker] Failed to start: ${error.message}
+`);
+      failAll(`Failed to start rope worker with "${command}": ${error.message}. Install uv (https://docs.astral.sh/uv/) or set CCLSP_ROPE_COMMAND to a python with rope installed.`);
+      this.child = null;
+    });
+    child.on("exit", (code, signal) => {
+      if (this.child === child) {
+        this.child = null;
+      }
+      const tail = this.stderrTail.join("").trim().split(`
+`).slice(-3).join(`
+`);
+      failAll(`rope worker exited (code: ${code}, signal: ${signal})${tail ? `: ${tail}` : ""}`);
+    });
+  }
+  async dispose() {
+    const child = this.child;
+    if (!child || child.exitCode !== null) {
+      return;
+    }
+    try {
+      child.stdin?.write(`${JSON.stringify({ id: -1, method: "shutdown", params: {} })}
+`);
+    } catch {}
+    await new Promise((resolve2) => {
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        resolve2();
+      }, 1000);
+      timer.unref();
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve2();
+      });
+    });
+    this.child = null;
   }
 }
-function applyEditsToContent(content, edits, validate) {
-  const lineEnding = content.includes(`\r
-`) ? `\r
-` : `
-`;
-  const lines = content.split(/\r?\n/);
-  const sortedEdits = [...edits].sort((a, b) => {
-    if (a.range.start.line !== b.range.start.line) {
-      return b.range.start.line - a.range.start.line;
+var ropeWorker = new RopeWorkerClient;
+
+// src/tools/python-refactor.ts
+function parsePositionArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  return {
+    file_path: requireString(args, "file_path"),
+    line: requireNumber(args, "line"),
+    character: requireNumber(args, "character"),
+    dryRun: optionalBoolean(args, "dry_run") ?? false
+  };
+}
+function parseMoveArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  return { ...parsePositionArgs(args), destination: requireString(args, "destination") };
+}
+function parseAddParam(value) {
+  if (!isRecord(value)) {
+    return;
+  }
+  const name = requireString(value, "name");
+  const defaultValue = typeof value.default === "string" ? value.default : undefined;
+  const index = optionalNumber(value, "index");
+  return {
+    name,
+    ...defaultValue !== undefined ? { default: defaultValue } : {},
+    ...index !== undefined ? { index } : {}
+  };
+}
+function parseChangeSignatureArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const new_params = optionalStringArray(args, "new_params");
+  const add_param = parseAddParam(args.add_param);
+  const remove_param = typeof args.remove_param === "string" ? args.remove_param : undefined;
+  return {
+    ...parsePositionArgs(args),
+    ...new_params !== undefined ? { new_params } : {},
+    ...add_param !== undefined ? { add_param } : {},
+    ...remove_param !== undefined ? { remove_param } : {}
+  };
+}
+function parseExtractArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  if (args.kind !== "method" && args.kind !== "variable") {
+    throw new Error('Invalid arguments: "kind" must be "method" or "variable"');
+  }
+  return {
+    file_path: requireString(args, "file_path"),
+    start_line: requireNumber(args, "start_line"),
+    end_line: requireNumber(args, "end_line"),
+    kind: args.kind,
+    name: requireString(args, "name"),
+    dryRun: optionalBoolean(args, "dry_run") ?? false
+  };
+}
+function isPythonFile(filePath) {
+  return filePath.endsWith(".py") || filePath.endsWith(".pyi");
+}
+function fullDocumentEdit(files) {
+  const changes = {};
+  for (const file of files) {
+    const lines = file.old_content.split(`
+`);
+    changes[pathToUri(file.path)] = [
+      {
+        range: {
+          start: { line: 0, character: 0 },
+          end: {
+            line: Math.max(0, lines.length - 1),
+            character: lines[lines.length - 1]?.length ?? 0
+          }
+        },
+        newText: file.new_content
+      }
+    ];
+  }
+  return { changes };
+}
+async function applyRopeResponse(label, response, dryRun, client) {
+  if (!response.ok) {
+    const currentParams = response.data?.current_params;
+    const suffix = Array.isArray(currentParams) ? ` (current params: ${currentParams.join(", ")})` : "";
+    return textResult(`${label} failed: ${response.error}${suffix}`);
+  }
+  const { files, skipped_operations: skipped = 0 } = response.result;
+  if (!files || files.length === 0) {
+    return textResult(`${label}: no file changes${skipped > 0 ? ` (${skipped} unsupported resource operation(s) skipped)` : ""}.`);
+  }
+  const fileList = files.map((file) => `  - ${file.path}`).join(`
+`);
+  const skippedNote = skipped > 0 ? `
+(${skipped} resource operation(s) not applied)` : "";
+  if (dryRun) {
+    return textResult(`${label} (dry run): would modify ${files.length} file(s):
+${fileList}${skippedNote}`);
+  }
+  const result = await applyWorkspaceEdit(fullDocumentEdit(files), { lspClient: client });
+  if (!result.success) {
+    return textResult(`${label} failed while applying edits: ${result.error}`);
+  }
+  return textResult(`${label}: applied changes to ${result.filesModified.length} file(s):
+${fileList}${skippedNote}`);
+}
+var pythonOnlyNote = "Only Python (.py/.pyi) files are supported.";
+var pythonMoveTool = {
+  name: "python_move",
+  description: "Move a Python function or class to another module using rope. Updates imports across the project. Edits are applied with rollback safety; use dry_run to preview.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "Path to the Python file containing the symbol" },
+      line: { type: "number", description: "Line number of the symbol (1-indexed)" },
+      character: { type: "number", description: "Column of the symbol (1-indexed)" },
+      destination: {
+        type: "string",
+        description: 'Destination module, dotted ("mypackage.utils") or path ("mypackage/utils.py")'
+      },
+      dry_run: {
+        type: "boolean",
+        description: "Preview changed files without applying (default false)"
+      }
+    },
+    required: ["file_path", "line", "character", "destination"]
+  },
+  handler: async (args, client) => {
+    const { file_path, line, character, destination, dryRun } = parseMoveArgs(args);
+    const absolutePath = resolvePath(file_path);
+    if (!isPythonFile(absolutePath)) {
+      return textResult(pythonOnlyNote);
     }
-    return b.range.start.character - a.range.start.character;
-  });
-  for (const edit of sortedEdits) {
-    const { start, end } = edit.range;
-    if (validate) {
-      if (start.line < 0 || start.line >= lines.length) {
-        throw new Error(`Invalid start line ${start.line} (file has ${lines.length} lines)`);
-      }
-      if (end.line < 0 || end.line >= lines.length) {
-        throw new Error(`Invalid end line ${end.line} (file has ${lines.length} lines)`);
-      }
-      if (start.line > end.line || start.line === end.line && start.character > end.character) {
-        throw new Error(`Invalid range: start (${start.line}:${start.character}) is after end (${end.line}:${end.character})`);
-      }
-      const startLine = lines[start.line];
-      if (startLine !== undefined) {
-        if (start.character < 0 || start.character > startLine.length) {
-          throw new Error(`Invalid start character ${start.character} on line ${start.line} (line has ${startLine.length} characters)`);
-        }
-      }
-      const endLine = lines[end.line];
-      if (endLine !== undefined) {
-        if (end.character < 0 || end.character > endLine.length) {
-          throw new Error(`Invalid end character ${end.character} on line ${end.line} (line has ${endLine.length} characters)`);
-        }
-      }
-    }
-    if (start.line === end.line) {
-      const line = lines[start.line];
-      if (line !== undefined) {
-        lines[start.line] = line.substring(0, start.character) + edit.newText + line.substring(end.character);
-      }
-    } else {
-      const startLine = lines[start.line];
-      const endLine = lines[end.line];
-      if (startLine !== undefined && endLine !== undefined) {
-        const newLine = startLine.substring(0, start.character) + edit.newText + endLine.substring(end.character);
-        lines.splice(start.line, end.line - start.line + 1, newLine);
-      }
+    try {
+      const response = await ropeWorker.request("move", {
+        file: absolutePath,
+        line,
+        column: character,
+        destination
+      });
+      return await applyRopeResponse(`Move to ${destination}`, response, dryRun, client);
+    } catch (error) {
+      return textResult(`python_move error: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return lines.join(lineEnding);
-}
+};
+var pythonChangeSignatureTool = {
+  name: "python_change_signature",
+  description: "Change a Python function signature using rope: reorder/rename parameters (new_params), add one (add_param), or remove one (remove_param). Updates all callers. Edits are applied with rollback safety; use dry_run to preview.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "Path to the Python file" },
+      line: { type: "number", description: "Line number of the function (1-indexed)" },
+      character: { type: "number", description: "Column of the function name (1-indexed)" },
+      new_params: {
+        type: "array",
+        items: { type: "string" },
+        description: 'Complete parameter list in the new order, e.g. ["self", "b", "a"]'
+      },
+      add_param: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          default: { type: "string", description: 'Default value expression, e.g. "None"' },
+          index: { type: "number", description: "Insertion index; defaults to end" }
+        },
+        required: ["name"],
+        description: "Parameter to add"
+      },
+      remove_param: { type: "string", description: "Name of the parameter to remove" },
+      dry_run: {
+        type: "boolean",
+        description: "Preview changed files without applying (default false)"
+      }
+    },
+    required: ["file_path", "line", "character"]
+  },
+  handler: async (args, client) => {
+    const {
+      file_path,
+      line,
+      character,
+      new_params: newParams,
+      add_param: addParam,
+      remove_param: removeParam,
+      dryRun
+    } = parseChangeSignatureArgs(args);
+    const absolutePath = resolvePath(file_path);
+    if (!isPythonFile(absolutePath)) {
+      return textResult(pythonOnlyNote);
+    }
+    try {
+      const response = await ropeWorker.request("change_signature", {
+        file: absolutePath,
+        line,
+        column: character,
+        ...newParams !== undefined ? { new_params: newParams } : {},
+        ...addParam !== undefined ? { add_param: addParam } : {},
+        ...removeParam !== undefined ? { remove_param: removeParam } : {}
+      });
+      return await applyRopeResponse("Change signature", response, dryRun, client);
+    } catch (error) {
+      return textResult(`python_change_signature error: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var pythonExtractTool = {
+  name: "python_extract",
+  description: "Extract a line range into a new method or variable using rope. Edits are applied with rollback safety; use dry_run to preview.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "Path to the Python file" },
+      start_line: { type: "number", description: "First line of the region (1-indexed)" },
+      end_line: { type: "number", description: "Last line of the region (1-indexed)" },
+      kind: { type: "string", enum: ["method", "variable"], description: "What to extract" },
+      name: { type: "string", description: "Name for the new method or variable" },
+      dry_run: {
+        type: "boolean",
+        description: "Preview changed files without applying (default false)"
+      }
+    },
+    required: ["file_path", "start_line", "end_line", "kind", "name"]
+  },
+  handler: async (args, client) => {
+    const {
+      file_path,
+      start_line: startLine,
+      end_line: endLine,
+      kind,
+      name,
+      dryRun
+    } = parseExtractArgs(args);
+    const absolutePath = resolvePath(file_path);
+    if (!isPythonFile(absolutePath)) {
+      return textResult(pythonOnlyNote);
+    }
+    try {
+      const response = await ropeWorker.request(kind === "method" ? "extract_method" : "extract_variable", { file: absolutePath, start_line: startLine, end_line: endLine, name });
+      return await applyRopeResponse(`Extract ${kind} "${name}"`, response, dryRun, client);
+    } catch (error) {
+      return textResult(`python_extract error: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var pythonInlineTool = {
+  name: "python_inline",
+  description: "Inline a Python variable, method, or parameter using rope. Edits are applied with rollback safety; use dry_run to preview.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "Path to the Python file" },
+      line: { type: "number", description: "Line number of the symbol (1-indexed)" },
+      character: { type: "number", description: "Column of the symbol (1-indexed)" },
+      dry_run: {
+        type: "boolean",
+        description: "Preview changed files without applying (default false)"
+      }
+    },
+    required: ["file_path", "line", "character"]
+  },
+  handler: async (args, client) => {
+    const { file_path, line, character, dryRun } = parsePositionArgs(args);
+    const absolutePath = resolvePath(file_path);
+    if (!isPythonFile(absolutePath)) {
+      return textResult(pythonOnlyNote);
+    }
+    try {
+      const response = await ropeWorker.request("inline", {
+        file: absolutePath,
+        line,
+        column: character
+      });
+      return await applyRopeResponse("Inline", response, dryRun, client);
+    } catch (error) {
+      return textResult(`python_inline error: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var pythonRefactorTools = [
+  pythonMoveTool,
+  pythonChangeSignatureTool,
+  pythonExtractTool,
+  pythonInlineTool
+];
 
 // src/tools/refactoring.ts
 var renameSymbolTool = {
@@ -31153,13 +32847,11 @@ var renameSymbolTool = {
     required: ["file_path", "symbol_name", "new_name"]
   },
   handler: async (args, client) => {
-    const {
-      file_path,
-      symbol_name,
-      symbol_kind,
-      new_name,
-      dry_run = false
-    } = args;
+    const file_path = requireString(args, "file_path");
+    const symbol_name = requireString(args, "symbol_name");
+    const symbol_kind = optionalString(args, "symbol_kind");
+    const new_name = requireString(args, "new_name");
+    const dry_run = optionalBoolean(args, "dry_run") ?? false;
     const absolutePath = resolvePath(file_path);
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
     const { matches: symbolMatches, warning } = result;
@@ -31240,13 +32932,11 @@ var renameSymbolStrictTool = {
     required: ["file_path", "line", "character", "new_name"]
   },
   handler: async (args, client) => {
-    const {
-      file_path,
-      line,
-      character,
-      new_name,
-      dry_run = false
-    } = args;
+    const file_path = requireString(args, "file_path");
+    const line = requireNumber(args, "line");
+    const character = requireNumber(args, "character");
+    const new_name = requireString(args, "new_name");
+    const dry_run = optionalBoolean(args, "dry_run") ?? false;
     const absolutePath = resolvePath(file_path);
     try {
       const workspaceEdit = await client.renameSymbol(absolutePath, { line: line - 1, character: character - 1 }, new_name);
@@ -31302,7 +32992,7 @@ function registerTools(server, tools, client) {
       if (!tool) {
         throw new Error(`Unknown tool: ${name}`);
       }
-      return await tool.handler(args, client);
+      return await tool.handler(args ?? {}, client);
     } catch (error) {
       return {
         content: [
@@ -31316,6 +33006,69 @@ function registerTools(server, tools, client) {
     }
   });
 }
+
+// src/tools/semantic-tokens.ts
+import { readFileSync as readFileSync7 } from "node:fs";
+var getSemanticTokensTool = {
+  name: "get_semantic_tokens",
+  description: "Get semantic tokens (decoded symbol classifications: types, modifiers) for a file or line range within it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "The path to the file" },
+      start_line: {
+        type: "number",
+        description: "First line to include (1-indexed); whole file when omitted"
+      },
+      end_line: {
+        type: "number",
+        description: "Last line to include (1-indexed); requires start_line"
+      },
+      limit: { type: "number", description: "Maximum tokens to return (default 100)" }
+    },
+    required: ["file_path"]
+  },
+  handler: async (args, client) => {
+    const { file_path, start_line: startLine, end_line: endLine, limit } = parseLineRangeArgs(args);
+    const absolutePath = resolvePath(file_path);
+    try {
+      const unsupported = await requireCapability(client, absolutePath, "semanticTokensProvider", "semantic tokens");
+      if (unsupported) {
+        return unsupported;
+      }
+      let range;
+      if (startLine !== undefined) {
+        const contentLines = readFileSync7(absolutePath, "utf-8").split(`
+`);
+        const first = Math.max(0, startLine - 1);
+        const last = Math.min(contentLines.length - 1, (endLine ?? contentLines.length) - 1);
+        range = {
+          start: { line: first, character: 0 },
+          end: { line: last, character: contentLines[last]?.length ?? 0 }
+        };
+      }
+      const tokens = await client.getSemanticTokens(absolutePath, range);
+      if (!tokens || tokens.length === 0) {
+        return textResult(`No semantic tokens for ${file_path}`);
+      }
+      const max = limit ?? 100;
+      const shown = tokens.slice(0, max);
+      const lines = shown.map((token) => {
+        const modifiers = token.modifiers.length > 0 ? ` [${token.modifiers.join(", ")}]` : "";
+        return `${token.line + 1}:${token.character + 1} len:${token.length} ${token.type}${modifiers}`;
+      });
+      const remaining = tokens.length > shown.length ? `
+… ${tokens.length - shown.length} more` : "";
+      return textResult(`Semantic tokens for ${file_path}:
+
+${lines.join(`
+`)}${remaining}`);
+    } catch (error) {
+      return textResult(`Error getting semantic tokens: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var semanticTokenTools = [getSemanticTokensTool];
 
 // src/tools/server.ts
 var restartServerTool = {
@@ -31332,7 +33085,7 @@ var restartServerTool = {
     }
   },
   handler: async (args, client) => {
-    const { extensions } = args;
+    const extensions = optionalStringArray(args, "extensions");
     try {
       const result = await client.restartServers(extensions);
       let response = result.message;
@@ -31358,6 +33111,72 @@ ${result.failed.map((s) => `• ${s}`).join(`
 };
 var serverTools = [restartServerTool];
 
+// src/tools/signature-help.ts
+function parseSignatureHelpArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  return {
+    file_path: requireString(args, "file_path"),
+    line: requireNumber(args, "line"),
+    character: requireNumber(args, "character")
+  };
+}
+var getSignatureHelpTool = {
+  name: "get_signature_help",
+  description: "Get function signature help (parameters, overloads) at a specific position.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "The path to the file" },
+      line: { type: "number", description: "The line number (1-indexed)" },
+      character: { type: "number", description: "The character position in the line (1-indexed)" }
+    },
+    required: ["file_path", "line", "character"]
+  },
+  handler: async (args, client) => {
+    const { file_path, line, character } = parseSignatureHelpArgs(args);
+    const absolutePath = resolvePath(file_path);
+    try {
+      const unsupported = await requireCapability(client, absolutePath, "signatureHelpProvider", "signature help");
+      if (unsupported) {
+        return unsupported;
+      }
+      const result = await client.getSignatureHelp(absolutePath, {
+        line: line - 1,
+        character: character - 1
+      });
+      if (!result || result.signatures.length === 0) {
+        return textResult(`No signature help available at ${file_path}:${line}:${character}`);
+      }
+      const activeIndex = Math.min(result.activeSignature ?? 0, result.signatures.length - 1);
+      const lines = result.signatures.map((signature, index) => {
+        const marker = index === activeIndex ? "→ " : "  ";
+        return `${marker}${signature.label}`;
+      });
+      const active = result.signatures[activeIndex];
+      const activeParameter = active?.activeParameter ?? result.activeParameter;
+      let parameterNote = "";
+      if (active && activeParameter !== undefined && active.parameters?.[activeParameter]) {
+        const parameter = active.parameters[activeParameter];
+        const label = Array.isArray(parameter?.label) ? active.label.slice(parameter?.label[0], parameter?.label[1]) : parameter?.label;
+        if (label) {
+          parameterNote = `
+
+Active parameter: ${label}`;
+        }
+      }
+      return textResult(`Signature help at ${file_path}:${line}:${character}:
+
+${lines.join(`
+`)}${parameterNote}`);
+    } catch (error) {
+      return textResult(`Error getting signature help: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var signatureHelpTools = [getSignatureHelpTool];
+
 // src/tools/symbols.ts
 var findWorkspaceSymbolsTool = {
   name: "find_workspace_symbols",
@@ -31373,7 +33192,7 @@ var findWorkspaceSymbolsTool = {
     required: ["query"]
   },
   handler: async (args, client) => {
-    const { query } = args;
+    const query = requireString(args, "query");
     try {
       const symbols = await client.workspaceSymbol(query);
       if (symbols.length === 0) {
@@ -31415,7 +33234,9 @@ var prepareCallHierarchyTool = {
     required: ["file_path", "line", "character"]
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args;
+    const file_path = requireString(args, "file_path");
+    const line = requireNumber(args, "line");
+    const character = requireNumber(args, "character");
     const absolutePath = resolvePath(file_path);
     try {
       const items = await client.prepareCallHierarchy(absolutePath, {
@@ -31461,7 +33282,9 @@ var getIncomingCallsTool = {
     required: ["file_path", "line", "character"]
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args;
+    const file_path = requireString(args, "file_path");
+    const line = requireNumber(args, "line");
+    const character = requireNumber(args, "character");
     const absolutePath = resolvePath(file_path);
     try {
       const items = await client.prepareCallHierarchy(absolutePath, {
@@ -31514,7 +33337,9 @@ var getOutgoingCallsTool = {
     required: ["file_path", "line", "character"]
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args;
+    const file_path = requireString(args, "file_path");
+    const line = requireNumber(args, "line");
+    const character = requireNumber(args, "character");
     const absolutePath = resolvePath(file_path);
     try {
       const items = await client.prepareCallHierarchy(absolutePath, {
@@ -31552,6 +33377,83 @@ var symbolTools = [
   getOutgoingCallsTool
 ];
 
+// src/tools/type-hierarchy.ts
+function isDirection(value) {
+  return value === "supertypes" || value === "subtypes" || value === "both";
+}
+function parseTypeHierarchyArgs(args) {
+  if (!isRecord(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const direction = isDirection(args.direction) ? args.direction : "both";
+  return {
+    file_path: requireString(args, "file_path"),
+    line: requireNumber(args, "line"),
+    character: requireNumber(args, "character"),
+    direction
+  };
+}
+var getTypeHierarchyTool = {
+  name: "get_type_hierarchy",
+  description: "Get the type hierarchy (supertypes and/or subtypes) for a symbol at a specific position.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      file_path: { type: "string", description: "The path to the file" },
+      line: { type: "number", description: "The line number (1-indexed)" },
+      character: { type: "number", description: "The character position in the line (1-indexed)" },
+      direction: {
+        type: "string",
+        enum: ["supertypes", "subtypes", "both"],
+        description: "Which direction to resolve (default both)"
+      }
+    },
+    required: ["file_path", "line", "character"]
+  },
+  handler: async (args, client) => {
+    const { file_path, line, character, direction } = parseTypeHierarchyArgs(args);
+    const absolutePath = resolvePath(file_path);
+    try {
+      const unsupported = await requireCapability(client, absolutePath, "typeHierarchyProvider", "type hierarchy");
+      if (unsupported) {
+        return unsupported;
+      }
+      const items = await client.prepareTypeHierarchy(absolutePath, {
+        line: line - 1,
+        character: character - 1
+      });
+      if (items.length === 0) {
+        return textResult(`No type hierarchy available at ${file_path}:${line}:${character}`);
+      }
+      const item = items[0];
+      if (!item) {
+        return textResult(`No type hierarchy available at ${file_path}:${line}:${character}`);
+      }
+      const formatItem = (entry) => `  ${entry.name} — ${uriToPath(entry.uri)}:${entry.selectionRange.start.line + 1}`;
+      const sections = [
+        `Type hierarchy for ${item.name}${item.detail ? ` (${item.detail})` : ""}:`
+      ];
+      if (direction === "supertypes" || direction === "both") {
+        const supertypes = await client.typeHierarchySupertypes(item);
+        sections.push(supertypes.length > 0 ? `Supertypes:
+${supertypes.map(formatItem).join(`
+`)}` : "Supertypes: (none)");
+      }
+      if (direction === "subtypes" || direction === "both") {
+        const subtypes = await client.typeHierarchySubtypes(item);
+        sections.push(subtypes.length > 0 ? `Subtypes:
+${subtypes.map(formatItem).join(`
+`)}` : "Subtypes: (none)");
+      }
+      return textResult(sections.join(`
+`));
+    } catch (error) {
+      return textResult(`Error getting type hierarchy: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var typeHierarchyTools = [getTypeHierarchyTool];
+
 // index.ts
 var args = process.argv.slice(2);
 if (args.length > 0) {
@@ -31584,7 +33486,14 @@ var allTools = [
   ...diagnosticsTools,
   ...hoverTools,
   ...symbolTools,
-  ...serverTools
+  ...serverTools,
+  ...completionTools,
+  ...signatureHelpTools,
+  ...codeActionTools,
+  ...inlayHintTools,
+  ...semanticTokenTools,
+  ...typeHierarchyTools,
+  ...pythonRefactorTools
 ];
 registerTools(server, allTools, lspClient);
 var FORCE_EXIT_TIMEOUT_MS = 5000;
@@ -31606,7 +33515,7 @@ function shutdown(reason, exitCode = 0, closeServer = true) {
   }, FORCE_EXIT_TIMEOUT_MS);
   forceExitTimer.unref();
   shutdownPromise = (async () => {
-    await lspClient.dispose();
+    await Promise.allSettled([lspClient.dispose(), ropeWorker.dispose()]);
     if (closeServer) {
       await server.close();
     }

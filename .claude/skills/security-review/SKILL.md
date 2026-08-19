@@ -8,7 +8,7 @@ description: >-
 compatibility: Designed for Claude Code (or similar products)
 metadata:
   author: ktnyt
-  version: "1.0"
+  version: '1.0'
 ---
 
 # Security Review

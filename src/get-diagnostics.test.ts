@@ -1,25 +1,21 @@
 import { beforeEach, describe, expect, it, jest } from 'bun:test';
 import { resolve } from 'node:path';
-import type { LSPClient } from './lsp-client.js';
+
 import { getDiagnosticsTool } from './tools/diagnostics.js';
+import { makeToolClient } from './tools/registry.js';
 import type { Diagnostic } from './types.js';
-
-type MockLSPClient = {
-  getDiagnostics: ReturnType<typeof jest.fn>;
-};
-
-function createMockClient(): MockLSPClient {
+function createMockClient() {
   return {
     getDiagnostics: jest.fn(),
   };
 }
 
-function callHandler(args: { file_path: string }, mock: MockLSPClient) {
-  return getDiagnosticsTool.handler(args as Record<string, unknown>, mock as unknown as LSPClient);
+function callHandler(args: { file_path: string }, mock: ReturnType<typeof createMockClient>) {
+  return getDiagnosticsTool.handler(args, makeToolClient(mock));
 }
 
 describe('get_diagnostics MCP tool', () => {
-  let mockClient: MockLSPClient;
+  let mockClient: ReturnType<typeof createMockClient>;
 
   beforeEach(() => {
     mockClient = createMockClient();
@@ -50,7 +46,9 @@ describe('get_diagnostics MCP tool', () => {
       },
     ];
 
-    mockClient.getDiagnostics.mockResolvedValue(mockDiagnostics);
+    mockClient.getDiagnostics.mockResolvedValue([
+      { server: 'test-server', diagnostics: mockDiagnostics },
+    ]);
 
     const result = await callHandler({ file_path: 'test.ts' }, mockClient);
 
@@ -99,7 +97,9 @@ describe('get_diagnostics MCP tool', () => {
       },
     ];
 
-    mockClient.getDiagnostics.mockResolvedValue(mockDiagnostics);
+    mockClient.getDiagnostics.mockResolvedValue([
+      { server: 'test-server', diagnostics: mockDiagnostics },
+    ]);
 
     const result = await callHandler({ file_path: 'src/main.ts' }, mockClient);
 
@@ -121,7 +121,9 @@ describe('get_diagnostics MCP tool', () => {
       },
     ];
 
-    mockClient.getDiagnostics.mockResolvedValue(mockDiagnostics);
+    mockClient.getDiagnostics.mockResolvedValue([
+      { server: 'test-server', diagnostics: mockDiagnostics },
+    ]);
 
     const result = await callHandler({ file_path: 'test.ts' }, mockClient);
 
@@ -166,7 +168,9 @@ describe('get_diagnostics MCP tool', () => {
       },
     ];
 
-    mockClient.getDiagnostics.mockResolvedValue(mockDiagnostics);
+    mockClient.getDiagnostics.mockResolvedValue([
+      { server: 'test-server', diagnostics: mockDiagnostics },
+    ]);
 
     const result = await callHandler({ file_path: 'test.ts' }, mockClient);
 

@@ -28,11 +28,12 @@ cclsp setup
 
 # Quality assurance
 bun run lint         # Check code style and issues
+bun run lint:types   # Type-aware lint + experimental type-check
 bun run lint:fix     # Auto-fix safe issues
-bun run format       # Format code with Biome
+bun run format       # Format code with oxfmt
 bun run typecheck    # Run TypeScript type checking
 bun run test         # Run unit tests
-bun run test:manual  # Run manual MCP client test
+bun run test:manual  # Run the end-to-end verification harness (scripts/e2e-verify.ts)
 
 # Full pre-publish check
 npm run prepublishOnly  # build + test + typecheck
@@ -45,7 +46,7 @@ npm run prepublishOnly  # build + test + typecheck
 **MCP Server Layer** (`index.ts`)
 
 - Entry point that implements MCP protocol
-- Exposes `find_definition`, `find_references`, and `rename_symbol` tools
+- Exposes 23 MCP tools (navigation, refactoring, diagnostics, hover, symbols, call hierarchy, completions, signature help, code actions, inlay hints, semantic tokens, type hierarchy, Python rope refactors) — see the README MCP Tools section
 - Handles MCP client requests and delegates to LSP layer
 - Includes subcommand handling for `cclsp setup`
 
@@ -96,8 +97,11 @@ CCLSP uses one idempotent cleanup path for MCP transport closure, stdin end/clos
 Supported language servers (configurable):
 
 - TypeScript: `typescript-language-server`
-- Python: `pylsp`
+- Python: `pyright` (`pylsp` remains configurable via a manual `cclsp.json` entry)
 - Go: `gopls`
+- Rust: `rust-analyzer`
+- Postgres: `postgres-language-server lsp-proxy` (schema-aware features need a db connection)
+- oxlint: `oxlint --lsp` as a `role: "lint"` server alongside the TypeScript primary
 
 ## Configuration
 
@@ -144,10 +148,13 @@ Each server config requires:
 
 ## Code Quality & Testing
 
-The project uses Biome for linting and formatting:
+The project uses oxlint for linting and oxfmt for formatting (the oxc toolchain):
 
-- **Linting**: Enabled with recommended rules + custom strictness
-- **Formatting**: 2-space indents, single quotes, semicolons always, LF endings
+- **Linting**: oxlint with correctness category (error) + suspicious category (warn); `prefer-const` and `typescript/no-explicit-any` both error everywhere including tests (no overrides); no silent suppressions — every rule severity is decided in `.oxlintrc.json` and documented in `docs/oxc-toolchain.md`
+- **Type-aware linting**: `bun run lint:types` (oxlint --type-aware --type-check; requires `oxlint-tsgolint`)
+- **Formatting**: oxfmt with 2-space indents, single quotes, semicolons always, trailing commas (es5), LF endings, width 100, sorted imports; owns all supported formats (JS/TS/JSON/Markdown/YAML/TOML)
+- **Config resolution**: `.oxlintrc.json` and `.oxfmtrc.json` live at repo root only, auto-discovered — never pass `-c`, never create configs outside the repo; `dist` (built bundle) is the only ignore
+- Full decision record and verification battery: [docs/oxc-toolchain.md](docs/oxc-toolchain.md)
 - **TypeScript**: Strict type checking with `--noEmit`
 - **Testing**: Bun test framework with unit tests in `src/*.test.ts`
 

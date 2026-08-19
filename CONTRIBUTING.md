@@ -39,12 +39,14 @@ Unsure where to begin contributing? You can start by looking through these issue
 
 1. Fork the repository
 2. Clone your fork:
+
    ```bash
    git clone https://github.com/your-username/cclsp.git
    cd cclsp
    ```
 
 3. Install dependencies:
+
    ```bash
    bun install
    ```
@@ -59,11 +61,13 @@ Unsure where to begin contributing? You can start by looking through these issue
 1. Make your changes
 2. Add or update tests as needed
 3. Run the test suite:
+
    ```bash
    bun test
    ```
 
 4. Run linting and formatting:
+
    ```bash
    bun run lint
    bun run format
@@ -100,6 +104,7 @@ We use conventional commits with gitmoji for better readability:
 - ⚡ `:zap:` perf: Performance improvements
 
 Example:
+
 ```
 ✨ feat: add support for Ruby language server
 

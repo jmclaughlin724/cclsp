@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "prefer-const": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/restrict-template-expressions": "warn",
+    "typescript/await-thenable": "warn"
+  },
+  "ignorePatterns": ["dist"]
+}

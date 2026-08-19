@@ -6,11 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -r '.tool_input.file_path' | xargs npx biome check --fix --unsafe"
+            "command": "jq -r '.tool_input.file_path' | xargs npx oxlint --fix-suggestions --fix-dangerously"
           },
           {
             "type": "command",
-            "command": "jq -r '.tool_input.file_path' | xargs npx biome format --write"
+            "command": "jq -r '.tool_input.file_path' | xargs npx oxfmt"
           }
         ]
       }

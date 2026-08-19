@@ -16,18 +16,21 @@ Make cclsp the go-to MCP server for Language Server Protocol integration, enabli
 ## Short-term Goals (Next 3 months)
 
 ### v1.1 - Enhanced Language Support
+
 - [ ] Auto-detection of installed language servers
 - [ ] Built-in configurations for top 20 programming languages
 - [ ] Language-specific initialization options
 - [ ] Better error messages for missing language servers
 
 ### v1.2 - Performance Improvements
+
 - [ ] Connection pooling for LSP servers
 - [ ] Lazy loading of language servers
 - [ ] Caching of symbol information
 - [ ] Parallel request handling
 
 ### v1.3 - Developer Experience
+
 - [ ] Interactive configuration generator
 - [ ] Debugging mode with detailed logs
 - [ ] Health check command
@@ -36,6 +39,7 @@ Make cclsp the go-to MCP server for Language Server Protocol integration, enabli
 ## Medium-term Goals (6-12 months)
 
 ### v2.0 - Advanced LSP Features
+
 - [ ] Code completion support
 - [ ] Hover information
 - [ ] Signature help
@@ -43,12 +47,14 @@ Make cclsp the go-to MCP server for Language Server Protocol integration, enabli
 - [ ] Workspace symbols
 
 ### v2.1 - Project Intelligence
+
 - [ ] Project-wide symbol search
 - [ ] Call hierarchy navigation
 - [ ] Type hierarchy support
 - [ ] Import/dependency analysis
 
 ### v2.2 - Integration Ecosystem
+
 - [ ] Plugin system for custom tools
 - [ ] Integration with popular IDEs
 - [ ] Docker support for isolated environments
@@ -57,18 +63,21 @@ Make cclsp the go-to MCP server for Language Server Protocol integration, enabli
 ## Long-term Vision (1+ years)
 
 ### Semantic Code Understanding
+
 - [ ] Cross-language reference tracking
 - [ ] Semantic diff analysis
 - [ ] Code pattern recognition
 - [ ] Refactoring suggestions
 
 ### AI-Enhanced Features
+
 - [ ] Natural language to symbol mapping
 - [ ] Context-aware code navigation
 - [ ] Intelligent code summarization
 - [ ] Automated documentation generation
 
 ### Enterprise Features
+
 - [ ] Multi-repository support
 - [ ] Access control and security policies
 - [ ] Audit logging
@@ -77,6 +86,7 @@ Make cclsp the go-to MCP server for Language Server Protocol integration, enabli
 ## Community Driven Features
 
 We're open to community suggestions! Features requested by users:
+
 - [ ] Support for notebooks (Jupyter, Observable)
 - [ ] GraphQL schema navigation
 - [ ] Database schema integration

@@ -3,7 +3,6 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 
-// デバッグ用のヘルパー関数
 function formatMessage(data) {
   const str = data.toString();
   const lines = str.split('\n');
@@ -13,14 +12,12 @@ function formatMessage(data) {
     .join('\n');
 }
 
-// Content-Lengthヘッダーを含むLSPメッセージを作成
 function createMessage(content) {
   const contentStr = JSON.stringify(content);
   const contentLength = Buffer.byteLength(contentStr, 'utf8');
   return `Content-Length: ${contentLength}\r\n\r\n${contentStr}`;
 }
 
-// tsgoを起動
 console.log('Starting tsgo...');
 const tsgo = spawn('tsgo', ['--lsp', '-stdio'], {
   stdio: ['pipe', 'pipe', 'pipe'],
@@ -30,7 +27,6 @@ const tsgo = spawn('tsgo', ['--lsp', '-stdio'], {
 let buffer = '';
 let contentLength = null;
 
-// stdout（LSPレスポンス）を処理
 tsgo.stdout.on('data', (data) => {
   console.log('\n=== STDOUT DATA ===');
   console.log('Raw:', data.toString().replace(/\r/g, '\\r').replace(/\n/g, '\\n'));
@@ -39,7 +35,6 @@ tsgo.stdout.on('data', (data) => {
 
   while (true) {
     if (contentLength === null) {
-      // Content-Lengthヘッダーを探す
       const headerMatch = buffer.match(/Content-Length: (\d+)\r\n\r\n/);
       if (headerMatch) {
         contentLength = Number.parseInt(headerMatch[1]);
@@ -50,7 +45,6 @@ tsgo.stdout.on('data', (data) => {
     }
 
     if (contentLength !== null) {
-      // 完全なメッセージを受信したかチェック
       if (buffer.length >= contentLength) {
         const message = buffer.substring(0, contentLength);
         buffer = buffer.substring(contentLength);
@@ -71,13 +65,11 @@ tsgo.stdout.on('data', (data) => {
   }
 });
 
-// stderr（エラー出力）を処理
 tsgo.stderr.on('data', (data) => {
   console.error('\n=== STDERR ===');
   console.error(formatMessage(data));
 });
 
-// プロセス終了時
 tsgo.on('close', (code) => {
   console.log(`\ntsgo exited with code ${code}`);
   process.exit(code);
@@ -88,7 +80,6 @@ tsgo.on('error', (err) => {
   process.exit(1);
 });
 
-// 初期化リクエストを送信
 setTimeout(() => {
   console.log('\n=== SENDING INITIALIZE REQUEST ===');
   const initRequest = {
@@ -126,7 +117,6 @@ setTimeout(() => {
   tsgo.stdin.write(message);
 }, 1000);
 
-// 初期化完了通知を送信
 setTimeout(() => {
   console.log('\n=== SENDING INITIALIZED NOTIFICATION ===');
   const initializedNotif = {
@@ -140,7 +130,6 @@ setTimeout(() => {
   tsgo.stdin.write(message);
 }, 2000);
 
-// テスト用のtextDocument/definitionリクエストを送信
 setTimeout(() => {
   console.log('\n=== SENDING DEFINITION REQUEST ===');
   const testFile = path.join(process.cwd(), 'src/lsp-client.ts');
@@ -164,7 +153,6 @@ setTimeout(() => {
   tsgo.stdin.write(message);
 }, 3000);
 
-// textDocument/referencesリクエストも試す
 setTimeout(() => {
   console.log('\n=== SENDING REFERENCES REQUEST ===');
   const testFile = path.join(process.cwd(), 'src/lsp-client.ts');
@@ -191,7 +179,6 @@ setTimeout(() => {
   tsgo.stdin.write(message);
 }, 4000);
 
-// 5秒後に終了
 setTimeout(() => {
   console.log('\n=== SENDING SHUTDOWN REQUEST ===');
   const shutdownRequest = {
@@ -215,7 +202,6 @@ setTimeout(() => {
   }, 500);
 }, 5000);
 
-// Ctrl+Cでの終了処理
 process.on('SIGINT', () => {
   console.log('\nReceived SIGINT, shutting down...');
   tsgo.kill();

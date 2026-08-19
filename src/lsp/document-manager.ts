@@ -1,27 +1,15 @@
 import { readFileSync } from 'node:fs';
+
 import { logger } from '../logger.js';
 import { pathToUri } from '../utils.js';
 import type { JsonRpcTransport } from './json-rpc.js';
 
-/**
- * Manages document lifecycle for a single LSP server.
- *
- * Handles:
- * - Opening files (textDocument/didOpen) with version tracking
- * - Syncing file changes (textDocument/didChange) with version increment
- * - Language ID mapping from file extensions
- * - Tracking which files are open and their current versions
- */
 export class DocumentManager {
   private readonly openFiles = new Set<string>();
   private readonly fileVersions = new Map<string, number>();
 
   constructor(private readonly transport: JsonRpcTransport) {}
 
-  /**
-   * Ensure a file is open in the LSP server. If already open, returns false.
-   * If not open, reads the file, sends textDocument/didOpen, and returns true.
-   */
   async ensureOpen(filePath: string): Promise<boolean> {
     if (this.openFiles.has(filePath)) {
       logger.debug(`[DEBUG ensureOpen] File already open: ${filePath}\n`);
@@ -58,10 +46,6 @@ export class DocumentManager {
     }
   }
 
-  /**
-   * Send a textDocument/didChange notification with version increment.
-   * The file must already be open (call ensureOpen first).
-   */
   sendChange(filePath: string, text: string): void {
     const uri = pathToUri(filePath);
     const version = (this.fileVersions.get(filePath) || 1) + 1;
@@ -76,24 +60,15 @@ export class DocumentManager {
     });
   }
 
-  /**
-   * Check if a file is currently open in the LSP server.
-   */
   isOpen(filePath: string): boolean {
     return this.openFiles.has(filePath);
   }
 
-  /**
-   * Get the current version number for a file.
-   */
   getVersion(filePath: string): number {
     return this.fileVersions.get(filePath) || 0;
   }
 }
 
-/**
- * Map file extension to LSP language identifier.
- */
 export function getLanguageId(filePath: string): string {
   const extension = filePath.split('.').pop()?.toLowerCase();
   const languageMap: Record<string, string> = {

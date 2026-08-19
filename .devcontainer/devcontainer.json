@@ -1,16 +1,13 @@
 {
   "name": "cclsp-dev",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
   "features": {
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "postCreateCommand": "npm i -g bun && bun install",
   "customizations": {
     "vscode": {
-      "extensions": [
-        "biomejs.biome",
-        "dbaeumer.vscode-eslint"
-      ]
+      "extensions": ["oxc.oxc-vscode", "dbaeumer.vscode-eslint"]
     }
   },
   "remoteUser": "node"

@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { LSPClient } from '../lsp-client.js';
 
 type ProcessRecord = {
@@ -65,11 +66,16 @@ function readProcessRecords(): ProcessRecord[] {
     .filter(Boolean)
     .flatMap((line) => {
       try {
-        return [JSON.parse(line) as ProcessRecord];
+        const parsed: unknown = JSON.parse(line);
+        return isProcessRecord(parsed) ? [parsed] : [];
       } catch {
         return [];
       }
     });
+}
+
+function isProcessRecord(value: unknown): value is ProcessRecord {
+  return typeof value === 'object' && value !== null && 'pid' in value;
 }
 
 function processIds(records: ProcessRecord[]): number[] {
@@ -93,9 +99,17 @@ function isProcessAlive(processId: number): boolean {
     const stateIndex = stat.lastIndexOf(')') + 2;
     return stat[stateIndex] !== 'Z';
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errCode(error);
     return code !== 'ESRCH' && code !== 'ENOENT';
   }
+}
+
+function errCode(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = error.code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
 }
 
 async function expectProcessesToExit(records: ProcessRecord[]): Promise<void> {
@@ -180,10 +194,14 @@ function forceKillProcess(processId: number): void {
   try {
     process.kill(processId, 'SIGKILL');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+    if (errCode(error) !== 'ESRCH') {
       throw error;
     }
   }
+}
+
+function isRpcResponse(value: unknown): value is RpcResponse {
+  return typeof value === 'object' && value !== null && 'id' in value;
 }
 
 async function cleanupTrackedProcesses(): Promise<ProcessRecord[]> {
@@ -241,7 +259,11 @@ function spawnMcp(
       const line = stdoutBuffer.slice(0, lineEnd).replace(/\r$/, '');
       stdoutBuffer = stdoutBuffer.slice(lineEnd + 1);
       if (line) {
-        const message = JSON.parse(line) as RpcResponse;
+        const parsed: unknown = JSON.parse(line);
+        if (!isRpcResponse(parsed)) {
+          continue;
+        }
+        const message = parsed;
         if (message.id !== undefined) {
           responses.set(message.id, message);
         }
@@ -397,7 +419,7 @@ describe('cclsp lifecycle integration', () => {
       'uses complete tree teardown for scheduled restarts',
       async () => {
         const client = new LSPClient(await writeConfig('wrapper', 0.1));
-        const serverManager = (client as any).serverManager;
+        const serverManager = client.serverManager;
         await client.hover(sourceFilePath, { line: 0, character: 0 });
         await waitFor(
           () => readProcessRecords().filter(({ role }) => role === 'server').length === 1,

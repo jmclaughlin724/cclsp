@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
 import inquirer from 'inquirer';
+
 import { scanProjectFiles } from './file-scanner.js';
 import { LANGUAGE_SERVERS, generateConfig } from './language-servers.js';
 
-// Detailed installation guides for LSP servers
 const DETAILED_INSTALL_GUIDES = {
   typescript: {
     title: 'TypeScript/JavaScript Language Server',
@@ -117,7 +118,9 @@ const DETAILED_INSTALL_GUIDES = {
   },
 };
 
-// Installation commands for automatic installation
+type InstallGuide = (typeof DETAILED_INSTALL_GUIDES)[keyof typeof DETAILED_INSTALL_GUIDES];
+const INSTALL_GUIDES: Record<string, InstallGuide> = DETAILED_INSTALL_GUIDES;
+
 const AUTO_INSTALL_COMMANDS = {
   typescript: ['npm', 'install', '-g', 'typescript-language-server', 'typescript'],
   python: ['pip', 'install', 'python-lsp-server[all]'],
@@ -131,6 +134,8 @@ const AUTO_INSTALL_COMMANDS = {
   vue: ['npm', 'install', '-g', '@vue/language-server'],
   svelte: ['npm', 'install', '-g', 'svelte-language-server'],
 };
+
+const INSTALL_COMMANDS: Record<string, string[] | string[][]> = AUTO_INSTALL_COMMANDS;
 
 async function runCommand(
   command: string[],
@@ -175,7 +180,6 @@ async function runCommand(
     });
 
     process.on('close', (code: number | null) => {
-      // Only handle close if we haven't already handled an error
       if (!hasErrored) {
         if (code === 0) {
           console.log(`✅ ${name} installed successfully`);
@@ -233,7 +237,6 @@ async function runCommandSilent(
     });
 
     process.on('close', (code: number | null) => {
-      // Only handle close if we haven't already handled an error
       if (!hasErrored) {
         resolve({
           success: code === 0,
@@ -250,18 +253,16 @@ export function generateMCPCommand(
   isUser: boolean,
   platform: NodeJS.Platform = process.platform
 ): string {
-  // Only resolve if it's a relative path
   const isAbsolute =
     configPath.startsWith('/') ||
     configPath.startsWith('\\') ||
-    (configPath.length > 1 && configPath[1] === ':'); // Windows drive letter
+    (configPath.length > 1 && configPath[1] === ':');
   const absoluteConfigPath = isAbsolute ? configPath : resolve(configPath);
 
   const scopeFlag = isUser ? ' --scope user' : '';
   const isWindows = platform === 'win32';
   const commandPrefix = isWindows ? 'cmd /c ' : '';
 
-  // Handle spaces in path: quote on Windows, escape on other platforms
   const pathWithSpaces = absoluteConfigPath.includes(' ');
   const quotedPath = pathWithSpaces
     ? isWindows
@@ -269,7 +270,6 @@ export function generateMCPCommand(
       : absoluteConfigPath.replace(/ /g, '\\ ')
     : absoluteConfigPath;
 
-  // Server name, then command, then options
   return `claude mcp add cclsp ${commandPrefix}npx cclsp@latest${scopeFlag} --env CCLSP_CONFIG_PATH=${quotedPath}`;
 }
 
@@ -281,23 +281,18 @@ export function buildMCPArgs(
   const mcpArgs = ['mcp', 'add'];
   const isWindows = platform === 'win32';
 
-  // Add the server name first
   mcpArgs.push('cclsp');
 
-  // Add the full command and its arguments
   if (isWindows) {
     mcpArgs.push('cmd', '/c', 'npx', 'cclsp@latest');
   } else {
     mcpArgs.push('npx', 'cclsp@latest');
   }
 
-  // Add options after the command
   if (isUser) {
     mcpArgs.push('--scope', 'user');
   }
 
-  // Add environment variable
-  // Handle spaces in path: quote on Windows, escape on other platforms
   const pathWithSpaces = absoluteConfigPath.includes(' ');
   const quotedPath = pathWithSpaces
     ? isWindows
@@ -311,7 +306,6 @@ export function buildMCPArgs(
 
 async function checkExistingCclspMCP(isUser: boolean): Promise<boolean> {
   try {
-    // Check if claude command exists, otherwise use npx
     const { success: claudeExists } = await runCommandSilent(['which', 'claude']);
     const claudeCmd = claudeExists ? 'claude' : 'npx';
     const claudeArgs = claudeExists ? [] : ['@anthropic-ai/claude-code@latest'];
@@ -319,7 +313,7 @@ async function checkExistingCclspMCP(isUser: boolean): Promise<boolean> {
     const scopeFlag = isUser ? '--scope user' : '';
     const listCommand =
       claudeArgs.length > 0
-        ? [...[claudeCmd], ...claudeArgs, 'mcp', 'list']
+        ? [claudeCmd, ...claudeArgs, 'mcp', 'list']
         : [claudeCmd, 'mcp', 'list'];
     if (scopeFlag) {
       listCommand.push(scopeFlag);
@@ -330,9 +324,8 @@ async function checkExistingCclspMCP(isUser: boolean): Promise<boolean> {
       return false;
     }
 
-    // Check if cclsp is in the output
     return result.output.toLowerCase().includes('cclsp');
-  } catch (error) {
+  } catch {
     return false;
   }
 }
@@ -344,7 +337,7 @@ async function installLSPServers(servers: (typeof LANGUAGE_SERVERS)[0][]): Promi
   let totalCount = 0;
 
   for (const server of servers) {
-    const commands = AUTO_INSTALL_COMMANDS[server.name as keyof typeof AUTO_INSTALL_COMMANDS];
+    const commands = INSTALL_COMMANDS[server.name];
     if (!commands) {
       console.log(`⚠️  No automatic installation available for ${server.displayName}`);
       console.log(`   Please install manually: ${server.installInstructions}\n`);
@@ -352,9 +345,9 @@ async function installLSPServers(servers: (typeof LANGUAGE_SERVERS)[0][]): Promi
     }
 
     if (Array.isArray(commands[0])) {
-      // Multiple commands (like rust-analyzer)
       let allSucceeded = true;
-      for (const cmd of commands as string[][]) {
+      const commandSets = commands.filter((entry): entry is string[] => Array.isArray(entry));
+      for (const cmd of commandSets) {
         totalCount++;
         const success = await runCommand(cmd, `${server.displayName} (${cmd.join(' ')})`);
         if (success) {
@@ -367,9 +360,9 @@ async function installLSPServers(servers: (typeof LANGUAGE_SERVERS)[0][]): Promi
         console.log(`🎉 ${server.displayName} installation completed\n`);
       }
     } else {
-      // Single command
       totalCount++;
-      const success = await runCommand(commands as string[], server.displayName);
+      const flat = commands.filter((entry): entry is string => typeof entry === 'string');
+      const success = await runCommand(flat, server.displayName);
       if (success) {
         successCount++;
         console.log('');
@@ -389,7 +382,6 @@ async function installLSPServers(servers: (typeof LANGUAGE_SERVERS)[0][]): Promi
 async function main() {
   console.clear();
 
-  // Check for --user flag
   const isUser = process.argv.includes('--user');
 
   console.log('🚀 cclsp Configuration Generator\n');
@@ -400,7 +392,6 @@ async function main() {
     console.log('📁 Project configuration mode (use --user for user config)\n');
   }
 
-  // Scan project files for language detection (only in project mode)
   let recommendedServers: string[] = [];
   if (!isUser) {
     console.log('🔍 Scanning project files for language detection...\n');
@@ -421,7 +412,7 @@ async function main() {
       } else {
         console.log('📝 No specific languages detected in project\n');
       }
-    } catch (error) {
+    } catch {
       console.log('⚠️  Could not scan project files, continuing with manual selection\n');
     }
   }
@@ -446,7 +437,6 @@ async function main() {
     },
   ]);
 
-  // Show installation instructions for selected languages
   const selectedServers = LANGUAGE_SERVERS.filter((server) =>
     selectedLanguages.includes(server.name)
   );
@@ -513,7 +503,6 @@ async function main() {
     const config = generateConfig(selectedLanguages);
     const configJson = JSON.stringify(config, null, 2);
 
-    // Create directory if it doesn't exist
     const configDir = dirname(configPath);
     mkdirSync(configDir, { recursive: true });
 
@@ -528,7 +517,6 @@ async function main() {
       console.log('\n⚠️  Please ensure the required LSPs are installed before using cclsp.');
     }
 
-    // Show Claude MCP setup instructions
     const absoluteConfigPath = resolve(configPath);
     const mcpCommand = generateMCPCommand(configPath, isUser);
 
@@ -549,7 +537,6 @@ async function main() {
       console.log(configJson);
     }
 
-    // Show detailed installation guides for required LSPs
     const selectedInstallRequired = selectedServers.filter(
       (server) => server.installRequired !== false
     );
@@ -570,8 +557,7 @@ async function main() {
         console.log('='.repeat(60));
 
         for (const server of selectedInstallRequired) {
-          const guide =
-            DETAILED_INSTALL_GUIDES[server.name as keyof typeof DETAILED_INSTALL_GUIDES];
+          const guide = INSTALL_GUIDES[server.name];
           if (guide) {
             console.log(`\n🔧 ${guide.title}`);
             console.log('-'.repeat(guide.title.length + 4));
@@ -579,7 +565,7 @@ async function main() {
             console.log('\n💻 Installation Commands:');
             for (const command of guide.commands) {
               if (command.startsWith('#')) {
-                console.log(`\x1b[90m${command}\x1b[0m`); // Gray color for comments
+                console.log(`\x1b[90m${command}\x1b[0m`);
               } else {
                 console.log(`  ${command}`);
               }
@@ -599,10 +585,9 @@ async function main() {
       }
     }
 
-    // Ask if user wants to install LSPs automatically
     if (selectedInstallRequired.length > 0) {
       const installableServers = selectedInstallRequired.filter(
-        (server) => AUTO_INSTALL_COMMANDS[server.name as keyof typeof AUTO_INSTALL_COMMANDS]
+        (server) => INSTALL_COMMANDS[server.name] !== undefined
       );
 
       if (installableServers.length > 0) {
@@ -625,7 +610,6 @@ async function main() {
       }
     }
 
-    // Ask if user wants to add cclsp to MCP configuration
     const { shouldAddToMCP } = await inquirer.prompt([
       {
         type: 'confirm',
@@ -639,7 +623,6 @@ async function main() {
       console.log('\n🔄 Configuring cclsp in Claude MCP...');
 
       try {
-        // Check if claude command exists, otherwise use npx
         const { success: claudeExists } = await runCommandSilent(['which', 'claude']);
         const claudeCmd = claudeExists ? 'claude' : 'npx';
         const claudeArgs = claudeExists ? [] : ['@anthropic-ai/claude-code@latest'];
@@ -648,7 +631,6 @@ async function main() {
           console.log('   Claude CLI not found, using npx @anthropic-ai/claude-code@latest');
         }
 
-        // Check if cclsp already exists
         const cclspExists = await checkExistingCclspMCP(isUser);
 
         if (cclspExists) {
@@ -668,7 +650,6 @@ async function main() {
 
         console.log('➕ Adding cclsp to Claude MCP configuration...');
 
-        // Build the MCP add command arguments
         const mcpArgs = buildMCPArgs(absoluteConfigPath, isUser);
         const fullCommand =
           claudeArgs.length > 0 ? [claudeCmd, ...claudeArgs, ...mcpArgs] : [claudeCmd, ...mcpArgs];
@@ -701,11 +682,9 @@ async function main() {
   console.log('\n🎯 Happy coding!');
 }
 
-// Handle Ctrl+C gracefully
 process.on('SIGINT', () => {
   console.log('\n\n❌ Operation cancelled.');
   process.exit(0);
 });
 
-// Export main for use as subcommand from index.js
 export { main };

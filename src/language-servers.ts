@@ -7,8 +7,9 @@ export interface LanguageServerConfig {
   rootDir?: string;
   description?: string;
   installRequired?: boolean;
-  restartInterval?: number; // Default restart interval in minutes
-  initializationOptions?: unknown; // Default LSP initialization options
+  restartInterval?: number;
+  initializationOptions?: unknown;
+  role?: 'primary' | 'lint';
 }
 
 export const LANGUAGE_SERVERS: LanguageServerConfig[] = [
@@ -25,26 +26,19 @@ export const LANGUAGE_SERVERS: LanguageServerConfig[] = [
     name: 'python',
     displayName: 'Python',
     extensions: ['py', 'pyi'],
-    command: ['uvx', '--from', 'python-lsp-server', 'pylsp'],
-    installInstructions: 'pip install python-lsp-server',
-    description: 'Python Language Server Protocol implementation',
+    command: ['npx', '--yes', '--package', 'pyright', 'pyright-langserver', '--stdio'],
+    installInstructions: 'npm install -g pyright',
+    description:
+      'Pyright-based Python language server (completions, signature help, code actions, call hierarchy). pylsp remains configurable via a manual cclsp.json entry.',
     installRequired: false,
-    restartInterval: 5, // Auto-restart every 5 minutes to prevent performance degradation
     initializationOptions: {
-      settings: {
-        pylsp: {
-          plugins: {
-            jedi_completion: { enabled: true },
-            jedi_definition: { enabled: true },
-            jedi_hover: { enabled: true },
-            jedi_references: { enabled: true },
-            jedi_signature_help: { enabled: true },
-            jedi_symbols: { enabled: true },
-            pylint: { enabled: false },
-            pycodestyle: { enabled: false },
-            pyflakes: { enabled: false },
-            yapf: { enabled: false },
-            rope_completion: { enabled: false },
+      python: {
+        analysis: {
+          typeCheckingMode: 'basic',
+          autoImportCompletions: true,
+          diagnosticSeverityOverrides: {
+            reportUnusedImport: 'warning',
+            reportUnusedVariable: 'warning',
           },
         },
       },
@@ -177,6 +171,28 @@ export const LANGUAGE_SERVERS: LanguageServerConfig[] = [
     installRequired: false,
   },
   {
+    name: 'postgres',
+    displayName: 'Postgres',
+    extensions: ['sql'],
+    command: ['postgres-language-server', 'lsp-proxy'],
+    installInstructions:
+      'npm install -g @postgres-language-server/cli (or brew install postgres-language-server)',
+    description:
+      'Postgres language server (linting, completions, hover, formatting). Schema-aware features require a db connection in postgres-language-server.jsonc.',
+    installRequired: true,
+  },
+  {
+    name: 'oxlint',
+    displayName: 'oxlint (oxc)',
+    extensions: ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'],
+    command: ['oxlint', '--lsp'],
+    installInstructions: 'npm i -D oxlint (add oxlint-tsgolint for type-aware rules)',
+    description:
+      'oxc linter language server: lint diagnostics, quick fixes, and fixAll code actions alongside the TypeScript primary server',
+    installRequired: true,
+    role: 'lint',
+  },
+  {
     name: 'svelte',
     displayName: 'Svelte',
     extensions: ['svelte'],
@@ -187,7 +203,18 @@ export const LANGUAGE_SERVERS: LanguageServerConfig[] = [
   },
 ];
 
-export function generateConfig(selectedLanguages: string[]): object {
+export interface GeneratedConfig {
+  servers: Array<{
+    extensions: string[];
+    command: string[];
+    rootDir: string;
+    restartInterval?: number;
+    initializationOptions?: unknown;
+    role?: 'primary' | 'lint';
+  }>;
+}
+
+export function generateConfig(selectedLanguages: string[]): GeneratedConfig {
   const selectedServers = LANGUAGE_SERVERS.filter((server) =>
     selectedLanguages.includes(server.name)
   );
@@ -200,18 +227,21 @@ export function generateConfig(selectedLanguages: string[]): object {
         rootDir: string;
         restartInterval?: number;
         initializationOptions?: unknown;
+        role?: 'primary' | 'lint';
       } = {
         extensions: server.extensions,
         command: server.command,
         rootDir: server.rootDir || '.',
       };
 
-      // Add restartInterval if specified for the server
+      if (server.role) {
+        config.role = server.role;
+      }
+
       if (server.restartInterval) {
         config.restartInterval = server.restartInterval;
       }
 
-      // Add initializationOptions if specified for the server
       if (server.initializationOptions) {
         config.initializationOptions = server.initializationOptions;
       }

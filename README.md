@@ -9,7 +9,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/cclsp.svg)](https://www.npmjs.com/package/cclsp)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-**cclsp** is a Model Context Protocol (MCP) server that seamlessly integrates LLM-based coding agents with Language Server Protocol (LSP) servers. LLM-based coding agents often struggle with providing accurate line/column numbers, which makes naive attempts to integrate with LSP servers fragile and frustrating. cclsp solves this by intelligently trying multiple position combinations and providing robust symbol resolution that just works, no matter how your AI assistant counts lines.
+**cclsp** is a Model Context Protocol (MCP) server that seamlessly integrates LLM-based coding agents with Language Server Protocol (LSP) servers. LLM-based coding agents often struggle with providing accurate line/column numbers, which makes naive attempts to integrate with LSP servers fragile and frustrating. cclsp solves this by resolving symbols by name through the language server's own document symbols (with in-file position correction), so navigation and refactoring work no matter how your AI assistant counts lines.
 
 ## Setup & Usage Demo
 
@@ -31,12 +31,12 @@ https://github.com/user-attachments/assets/52980f32-64d6-4b78-9cbf-18d6ae120cdd
   - [Configuration](#configuration)
 - [🛠️ Development](#️-development)
 - [🔧 MCP Tools](#-mcp-tools)
-  - [`find_definition`](#find_definition)
-  - [`find_references`](#find_references)
-  - [`rename_symbol`](#rename_symbol)
-  - [`rename_symbol_strict`](#rename_symbol_strict)
-  - [`get_diagnostics`](#get_diagnostics)
-  - [`restart_server`](#restart_server)
+  - [Navigation](#find_definition): `find_definition`, `find_references`, `find_implementation`, `find_workspace_symbols`, `get_hover`
+  - [Refactoring](#rename_symbol): `rename_symbol`, `rename_symbol_strict`
+  - [Hierarchies](#prepare_call_hierarchy): `prepare_call_hierarchy`, `get_incoming_calls`, `get_outgoing_calls`, `get_type_hierarchy`
+  - [Language features](#get_completions): `get_completions`, `get_signature_help`, `get_code_actions`, `run_code_action`, `get_inlay_hints`, `get_semantic_tokens`
+  - [Diagnostics & servers](#get_diagnostics): `get_diagnostics`, `restart_server`
+  - [Python refactoring](#python_move): `python_move`, `python_change_signature`, `python_extract`, `python_inline`
 - [💡 Real-world Examples](#-real-world-examples)
   - [Finding Function Definitions](#finding-function-definitions)
   - [Finding All References](#finding-all-references)
@@ -59,10 +59,18 @@ When using AI-powered coding assistants like Claude, you often need to navigate 
 
 - **Go to Definition**: Find where symbols are defined
 - **Find References**: Locate all references to a symbol
+- **Rename Symbol**: Workspace-wide rename applied to disk with backups and rollback
+- **Completions, Signature Help, Code Actions**: Full LSP feature set, capability-gated per server
+- **Inlay Hints & Semantic Tokens**: Decoded, readable output
+- **Call & Type Hierarchies**: Incoming/outgoing calls and super/subtype resolution
+- **Python Refactoring**: rope-backed move, change_signature, extract, and inline via an isolated worker
+- **Multi-server Fan-out**: Lint servers (e.g. oxlint) run alongside the primary server; diagnostics merge with source tags
 - **Multi-language Support**: Configurable LSP servers for different file types
 - **TypeScript**: Built-in support via typescript-language-server
-- **Python**: Support via python-lsp-server (pylsp)
+- **Python**: Support via pyright
 - **Go**: Support via gopls
+- **Rust**: Support via rust-analyzer
+- **Postgres**: Support via postgres-language-server
 - **And many more**: Extensive language server configurations
 
 ## 📋 Prerequisites
@@ -142,8 +150,23 @@ npm install -g typescript-language-server typescript
 #### Python
 
 ```bash
-pip install "python-lsp-server[all]"
-# Or basic installation: pip install python-lsp-server
+npm install -g pyright
+```
+
+(pylsp remains supported as a manually configured alternative: `pip install python-lsp-server`.)
+
+#### Postgres
+
+```bash
+npm install -g @postgres-language-server/cli
+```
+
+#### oxlint (lint alongside TypeScript)
+
+```bash
+npm install -g oxlint
+# optional type-aware lint rules:
+npm install -g oxlint-tsgolint
 ```
 
 #### Go
@@ -297,6 +320,29 @@ Alternatively, create an `cclsp.json` configuration file manually:
 - `rootDir`: Working directory for the LSP server (optional, defaults to ".")
 - `restartInterval`: Auto-restart interval in minutes (optional)
 - `initializationOptions`: LSP server initialization options (optional)
+- `role`: `"primary"` (default) or `"lint"` (optional). Lint servers run **alongside** the primary server for the same extensions: navigation and feature tools use the primary only, while `get_diagnostics` merges results from all servers (tagged by source) and `get_code_actions`/`run_code_action` include lint-server fixes.
+
+Example — typescript-language-server as primary with oxlint as a lint server:
+
+```json
+{
+  "servers": [
+    {
+      "extensions": ["js", "ts", "jsx", "tsx"],
+      "command": ["npx", "--", "typescript-language-server", "--stdio"],
+      "rootDir": "."
+    },
+    {
+      "extensions": ["js", "ts", "jsx", "tsx"],
+      "command": ["oxlint", "--lsp"],
+      "rootDir": ".",
+      "role": "lint"
+    }
+  ]
+}
+```
+
+At most one primary may claim an extension for a given `rootDir`; overlapping primaries must use distinct `rootDir`s or the config fails to load.
 
 The `initializationOptions` field allows you to customize how each LSP server initializes. This is particularly useful for servers like `pylsp` (Python) that have extensive plugin configurations, or servers like `devsense-php-ls` that require specific settings.
 
@@ -412,6 +458,7 @@ Rename a symbol by name and kind in a file. **This tool now applies the rename t
 - `dry_run`: If true, only preview the changes without applying them (optional, default: false)
 
 **Note:** When `dry_run` is false (default), the tool will:
+
 - Apply the rename to all affected files
 - Create backup files with `.bak` extension
 - Return the list of modified files
@@ -433,6 +480,7 @@ Rename a symbol at a specific position in a file. Use this when rename_symbol re
 Get language diagnostics (errors, warnings, hints) for a file. Uses LSP textDocument/diagnostic to pull current diagnostics.
 
 **Parameters:**
+
 - `file_path`: The path to the file to get diagnostics for
 
 ### `restart_server`
@@ -440,7 +488,104 @@ Get language diagnostics (errors, warnings, hints) for a file. Uses LSP textDocu
 Manually restart LSP servers. Can restart servers for specific file extensions or all running servers.
 
 **Parameters:**
+
 - `extensions`: Array of file extensions to restart servers for (e.g., ["ts", "tsx"]). If not provided, all servers will be restarted (optional)
+
+### `get_hover`
+
+Get hover information (documentation, type info) at a 1-indexed position.
+
+**Parameters:** `file_path`, `line`, `character`
+
+### `find_implementation`
+
+Find implementations of an interface or abstract member at a 1-indexed position.
+
+**Parameters:** `file_path`, `line`, `character`
+
+### `find_workspace_symbols`
+
+Search for symbols by name across all running language servers.
+
+**Parameters:** `query`
+
+### `prepare_call_hierarchy`
+
+Prepare a call hierarchy item at a 1-indexed position for use with `get_incoming_calls` / `get_outgoing_calls`.
+
+**Parameters:** `file_path`, `line`, `character`
+
+### `get_incoming_calls` / `get_outgoing_calls`
+
+Resolve incoming or outgoing calls for a call hierarchy item returned by `prepare_call_hierarchy`.
+
+**Parameters:** `item` (the hierarchy item)
+
+### `get_completions`
+
+Get completion suggestions at a 1-indexed position. Degrades with an explicit message when the server lacks `completionProvider`.
+
+**Parameters:** `file_path`, `line`, `character`, `limit` (optional, default 20)
+
+### `get_signature_help`
+
+Get function signature help (overloads, active parameter) at a 1-indexed position.
+
+**Parameters:** `file_path`, `line`, `character`
+
+### `get_code_actions`
+
+List code actions (quick fixes, refactors, source actions) at a position or range. Includes lint-server actions, tagged with their source.
+
+**Parameters:** `file_path`, `line`, `character`, `end_line` (optional), `end_character` (optional)
+
+### `run_code_action`
+
+Apply a code action by its exact title from `get_code_actions`. Resolves lazy actions, applies edits with backups/rollback, or executes the action command on its originating server.
+
+**Parameters:** `file_path`, `line`, `character`, `title`, `end_line`/`end_character` (optional), `dry_run` (optional, default false)
+
+### `get_inlay_hints`
+
+Get inlay hints (inferred types, parameter names) for a file or line range.
+
+**Parameters:** `file_path`, `start_line`/`end_line` (optional), `limit` (optional, default 100)
+
+### `get_semantic_tokens`
+
+Get decoded semantic tokens (symbol classifications and modifiers) for a file or line range.
+
+**Parameters:** `file_path`, `start_line`/`end_line` (optional), `limit` (optional, default 100)
+
+### `get_type_hierarchy`
+
+Resolve supertypes and/or subtypes for a symbol at a 1-indexed position. Degrades with an explicit message when the server lacks `typeHierarchyProvider`.
+
+**Parameters:** `file_path`, `line`, `character`, `direction` (optional: `supertypes` | `subtypes` | `both`, default `both`)
+
+### `python_move`
+
+Move a Python function or class to another existing module using rope; updates imports project-wide. Runs in an isolated worker (`uv run --with rope`).
+
+**Parameters:** `file_path`, `line`, `character`, `destination` (dotted module or `.py` path), `dry_run` (optional)
+
+### `python_change_signature`
+
+Reorder/rename (`new_params`), add (`add_param`), or remove (`remove_param`) a Python function parameter using rope; updates all callers.
+
+**Parameters:** `file_path`, `line`, `character`, plus one of `new_params` / `add_param` / `remove_param`; `dry_run` (optional)
+
+### `python_extract`
+
+Extract a line region into a new method or variable using rope.
+
+**Parameters:** `file_path`, `start_line`, `end_line`, `kind` (`method` | `variable`), `name`, `dry_run` (optional)
+
+### `python_inline`
+
+Inline a Python variable, method, or parameter using rope.
+
+**Parameters:** `file_path`, `line`, `character`, `dry_run` (optional)
 
 ## 💡 Real-world Examples
 
@@ -570,6 +715,7 @@ Restarted servers:
 **Problem**: The Python Language Server (pylsp) may become slow or unresponsive after extended use (several hours), affecting symbol resolution and code navigation.
 
 **Symptoms**:
+
 - Slow or missing "go to definition" results for Python files
 - Delayed or incomplete symbol references
 - General responsiveness issues with Python code analysis
@@ -593,6 +739,7 @@ Add `restartInterval` to your Python server configuration:
 This will automatically restart the Python LSP server every 5 minutes, maintaining optimal performance for long coding sessions.
 
 **Alternative**: You can also manually restart servers using the `restart_server` tool when needed:
+
 - Restart specific server: `restart_server` with `extensions: ["py"]`
 - Restart all servers: `restart_server` without parameters
 
@@ -632,6 +779,7 @@ go install golang.org/x/tools/gopls@latest
 1. Your config file is named `cclsp.json` (not `cclsp.config.json`)
 2. The `CCLSP_CONFIG_PATH` environment variable points to the correct file
 3. The JSON syntax is valid
+
 </details>
 
 <details>
@@ -644,6 +792,7 @@ go install golang.org/x/tools/gopls@latest
 1. Ensure the file is saved and part of the project
 2. Check that the language server supports the file type
 3. Some language servers need a few seconds to index the project
+
 </details>
 
 ## 🤝 Contributing

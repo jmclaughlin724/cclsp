@@ -1,19 +1,11 @@
 import { logger } from '../logger.js';
 import type { Diagnostic } from './types.js';
 
-/**
- * Cache for LSP diagnostics received via publishDiagnostics notifications.
- * Tracks diagnostic state per URI with version and timestamp tracking
- * to support idle detection for pull-based fallback.
- */
 export class DiagnosticsCache {
   private diagnostics = new Map<string, Diagnostic[]>();
   private lastUpdate = new Map<string, number>();
   private versions = new Map<string, number>();
 
-  /**
-   * Update cached diagnostics for a URI (called from publishDiagnostics handler).
-   */
   update(uri: string, items: Diagnostic[], version?: number): void {
     this.diagnostics.set(uri, items);
     this.lastUpdate.set(uri, Date.now());
@@ -22,17 +14,10 @@ export class DiagnosticsCache {
     }
   }
 
-  /**
-   * Get cached diagnostics for a URI, or undefined if none cached.
-   */
   get(uri: string): Diagnostic[] | undefined {
     return this.diagnostics.get(uri);
   }
 
-  /**
-   * Wait for diagnostics to stabilize (no updates for `idleTime` ms).
-   * Used as fallback when textDocument/diagnostic is not supported.
-   */
   async waitForIdle(
     uri: string,
     options: {

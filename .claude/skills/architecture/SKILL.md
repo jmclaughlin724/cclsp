@@ -13,6 +13,7 @@ Every implementation should be disposable. The system's correctness is defined b
 > Any implementation that satisfies the contract is interchangeable.
 
 A component is "safely disposable" when:
+
 1. Its behavior is fully described by a contract (trait, interface, protocol)
 2. No consumer depends on implementation details
 3. It can be deleted and rewritten from the contract alone without breaking the system
@@ -24,6 +25,7 @@ A component is "safely disposable" when:
 Start with the contract. Write the trait/interface **before** any implementation.
 
 **Rust:**
+
 ```rust
 pub trait UserRepository {
     fn find_by_id(&self, id: UserId) -> Result<Option<User>, RepoError>;
@@ -32,6 +34,7 @@ pub trait UserRepository {
 ```
 
 **Go:**
+
 ```go
 type UserRepository interface {
     FindByID(ctx context.Context, id UserID) (*User, error)
@@ -40,6 +43,7 @@ type UserRepository interface {
 ```
 
 **TypeScript:**
+
 ```typescript
 interface UserRepository {
   findById(id: UserId): Promise<User | null>;
@@ -48,6 +52,7 @@ interface UserRepository {
 ```
 
 Rules:
+
 - Keep contracts small (1-5 methods)
 - Name contracts after the **role**, not the implementation (e.g., `UserRepository`, not `PostgresUserStore`)
 - Define contracts where they are **consumed**, not where they are implemented
@@ -181,17 +186,18 @@ Before considering a component done, verify:
 
 ## Anti-Patterns
 
-| Anti-Pattern | Problem | Fix |
-|---|---|---|
-| Fat contract | 10+ methods, hard to implement | Split into focused contracts |
-| Leaky contract | Infrastructure types in signatures | Use domain types only |
-| Concrete dependency | Consumer imports the struct directly | Accept the trait/interface |
-| God module | One module does everything | Extract contracts and split |
+| Anti-Pattern          | Problem                                                | Fix                                     |
+| --------------------- | ------------------------------------------------------ | --------------------------------------- |
+| Fat contract          | 10+ methods, hard to implement                         | Split into focused contracts            |
+| Leaky contract        | Infrastructure types in signatures                     | Use domain types only                   |
+| Concrete dependency   | Consumer imports the struct directly                   | Accept the trait/interface              |
+| God module            | One module does everything                             | Extract contracts and split             |
 | Premature abstraction | Contract with only one possible implementation forever | Wait until there's a reason to abstract |
 
 ## When NOT to Abstract
 
 Not everything needs a contract. Skip abstraction when:
+
 - The component is a pure function with no side effects
 - There will genuinely never be an alternative implementation
 - The "contract" would be a trivial 1:1 mirror of a standard library type

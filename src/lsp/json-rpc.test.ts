@@ -1,14 +1,33 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import type { ChildProcess } from 'node:child_process';
-import { EventEmitter } from 'node:events';
-import { JsonRpcTransport } from './json-rpc.js';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
+
+import { type TransportProcess, JsonRpcTransport } from './json-rpc.js';
 import type { LSPMessage } from './types.js';
 
-/**
- * Create a mock ChildProcess with emittable stdout and writable stdin.
- */
+class FakeStdout {
+  private dataListeners: Array<(chunk: unknown) => void> = [];
+
+  on(event: string, listener: (chunk: unknown) => void): unknown {
+    if (event === 'data') this.dataListeners.push(listener);
+    return this;
+  }
+
+  emit(event: string, chunk?: unknown): void {
+    if (event !== 'data') return;
+    const payload = chunk ?? '';
+    for (const listener of this.dataListeners) listener(payload);
+  }
+}
+
+function writtenAt(data: string[], index: number): string {
+  const value = data[index];
+  if (value === undefined) {
+    throw new Error('expected a written request at index ' + index);
+  }
+  return value;
+}
+
 function createMockProcess() {
-  const stdout = new EventEmitter();
+  const stdout = new FakeStdout();
   const stdinData: string[] = [];
   const stdin = {
     write: jest.fn((data: string) => {
@@ -16,12 +35,7 @@ function createMockProcess() {
       return true;
     }),
   };
-
-  const proc = {
-    stdout,
-    stdin,
-    stderr: new EventEmitter(),
-  } as unknown as ChildProcess;
+  const proc: TransportProcess = { stdout, stdin };
 
   return {
     process: proc,
@@ -58,7 +72,7 @@ describe('JsonRpcTransport', () => {
       transport.sendMessage(message);
 
       expect(mock.stdin.write).toHaveBeenCalledTimes(1);
-      const written = mock.stdinData[0] as string;
+      const written = writtenAt(mock.stdinData, 0);
       expect(written).toContain('Content-Length:');
       expect(written).toContain('"jsonrpc":"2.0"');
       expect(written).toContain('"method":"test"');
@@ -72,7 +86,7 @@ describe('JsonRpcTransport', () => {
       };
       transport.sendMessage(message);
 
-      const written = mock.stdinData[0] as string;
+      const written = writtenAt(mock.stdinData, 0);
       const content = JSON.stringify(message);
       const expectedLength = Buffer.byteLength(content);
       expect(written).toContain(`Content-Length: ${expectedLength}`);
@@ -85,7 +99,7 @@ describe('JsonRpcTransport', () => {
         uri: 'file:///a.ts',
       });
 
-      const written = mock.stdinData[0] as string;
+      const written = writtenAt(mock.stdinData, 0);
       expect(written).toContain('"jsonrpc":"2.0"');
       expect(written).toContain('"method":"textDocument/didOpen"');
       expect(written).not.toContain('"id"');
@@ -98,12 +112,10 @@ describe('JsonRpcTransport', () => {
         uri: 'file:///a.ts',
       });
 
-      // Parse the sent message to get the ID
-      const written = mock.stdinData[0] as string;
+      const written = writtenAt(mock.stdinData, 0);
       const contentStart = written.indexOf('{');
-      const sent = JSON.parse(written.substring(contentStart)) as LSPMessage;
+      const sent = JSON.parse(written.substring(contentStart));
 
-      // Simulate server response with matching ID
       mock.simulateResponse({
         jsonrpc: '2.0',
         id: sent.id,
@@ -117,9 +129,9 @@ describe('JsonRpcTransport', () => {
     it('rejects promise when error response arrives', async () => {
       const promise = transport.sendRequest('textDocument/definition', {});
 
-      const written = mock.stdinData[0] as string;
+      const written = writtenAt(mock.stdinData, 0);
       const contentStart = written.indexOf('{');
-      const sent = JSON.parse(written.substring(contentStart)) as LSPMessage;
+      const sent = JSON.parse(written.substring(contentStart));
 
       mock.simulateResponse({
         jsonrpc: '2.0',
@@ -140,8 +152,8 @@ describe('JsonRpcTransport', () => {
       const firstRequest = transport.sendRequest('method1', {});
       const secondRequest = transport.sendRequest('method2', {});
 
-      const raw1 = mock.stdinData[0] as string;
-      const raw2 = mock.stdinData[1] as string;
+      const raw1 = writtenAt(mock.stdinData, 0);
+      const raw2 = writtenAt(mock.stdinData, 1);
       const msg1 = JSON.parse(raw1.substring(raw1.indexOf('{')));
       const msg2 = JSON.parse(raw2.substring(raw2.indexOf('{')));
 
@@ -178,7 +190,6 @@ describe('JsonRpcTransport', () => {
       const content = JSON.stringify(message);
       const frame = `Content-Length: ${Buffer.byteLength(content)}\r\n\r\n${content}`;
 
-      // Split the frame into two parts
       const mid = Math.floor(frame.length / 2);
       mock.stdout.emit('data', Buffer.from(frame.substring(0, mid)));
       mock.stdout.emit('data', Buffer.from(frame.substring(mid)));
@@ -199,6 +210,56 @@ describe('JsonRpcTransport', () => {
 
       expect(messageHandler).toHaveBeenCalledTimes(2);
     });
+
+    it('handles multibyte content split mid-character across data events', () => {
+      const message: LSPMessage = {
+        jsonrpc: '2.0',
+        method: 'textDocument/publishDiagnostics',
+        params: { uri: 'file:///a.ts', diagnostics: [{ message: 'héllo → wörld ✓' }] },
+      };
+      const content = JSON.stringify(message);
+      const frame = Buffer.from(
+        `Content-Length: ${Buffer.byteLength(content)}\r\n\r\n${content}`,
+        'utf8'
+      );
+
+      const splitAt = frame.length - 5;
+      mock.stdout.emit('data', frame.subarray(0, splitAt));
+      mock.stdout.emit('data', frame.subarray(splitAt));
+
+      expect(messageHandler).toHaveBeenCalledTimes(1);
+      const received = messageHandler.mock.calls[0]?.[0];
+      expect(received.params.diagnostics[0].message).toBe('héllo → wörld ✓');
+    });
+
+    it('does not resolve a pending request when a server request carries the same id', async () => {
+      const promise = transport.sendRequest('textDocument/completion', {});
+
+      const written = writtenAt(mock.stdinData, 0);
+      const sent = JSON.parse(written.substring(written.indexOf('{')));
+
+      // Server initiates its own request with the same id (id spaces are per-direction)
+      const serverRequest = JSON.stringify({
+        jsonrpc: '2.0',
+        id: sent.id,
+        method: 'window/workDoneProgress/create',
+        params: {},
+      });
+      mock.stdout.emit(
+        'data',
+        Buffer.from(`Content-Length: ${Buffer.byteLength(serverRequest)}\r\n\r\n${serverRequest}`)
+      );
+
+      let resolved = false;
+      void promise.then(() => {
+        resolved = true;
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(resolved).toBe(false);
+
+      mock.simulateResponse({ jsonrpc: '2.0', id: sent.id, result: [] });
+      await expect(promise).resolves.toEqual([]);
+    });
   });
 
   describe('rejectAllPending', () => {
@@ -213,7 +274,6 @@ describe('JsonRpcTransport', () => {
     });
 
     it('does nothing when no requests are pending', () => {
-      // Should not throw
       transport.rejectAllPending('No-op');
     });
   });

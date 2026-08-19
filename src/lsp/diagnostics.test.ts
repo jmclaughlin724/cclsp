@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
+
 import { DiagnosticsCache } from './diagnostics.js';
 import type { Diagnostic } from './types.js';
 
@@ -52,20 +53,17 @@ describe('DiagnosticsCache', () => {
     it('resolves when no updates occur within idleTime', async () => {
       cache.update('file:///a.ts', [makeDiagnostic('initial')]);
 
-      // Wait with short timings -- no new updates should resolve quickly
       await cache.waitForIdle('file:///a.ts', {
         maxWaitTime: 500,
         idleTime: 50,
         checkInterval: 20,
       });
-      // If we get here without timeout, the test passes
     });
 
     it('resolves eventually when version changes then stabilizes', async () => {
       const uri = 'file:///a.ts';
       cache.update(uri, [makeDiagnostic('v1')], 1);
 
-      // Schedule a version change after a short delay
       setTimeout(() => {
         cache.update(uri, [makeDiagnostic('v2')], 2);
       }, 30);
@@ -75,7 +73,7 @@ describe('DiagnosticsCache', () => {
         idleTime: 80,
         checkInterval: 20,
       });
-      // Should have waited for the version change then idled
+
       expect(cache.get(uri)).toEqual([makeDiagnostic('v2')]);
     });
 
@@ -83,7 +81,6 @@ describe('DiagnosticsCache', () => {
       const uri = 'file:///a.ts';
       cache.update(uri, [], 1);
 
-      // Keep updating faster than idleTime
       const interval = setInterval(() => {
         const v = (cache.get(uri)?.length ?? 0) + 1;
         cache.update(uri, [makeDiagnostic(`v${v}`)], v);
@@ -98,7 +95,6 @@ describe('DiagnosticsCache', () => {
       const elapsed = Date.now() - start;
       clearInterval(interval);
 
-      // Should have waited approximately maxWaitTime
       expect(elapsed).toBeGreaterThanOrEqual(180);
       expect(elapsed).toBeLessThan(400);
     });
@@ -109,7 +105,6 @@ describe('DiagnosticsCache', () => {
         idleTime: 50,
         checkInterval: 20,
       });
-      // Should resolve quickly since no updates are happening
     });
   });
 });

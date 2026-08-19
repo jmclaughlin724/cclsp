@@ -2,8 +2,9 @@ export interface LSPServerConfig {
   extensions: string[];
   command: string[];
   rootDir?: string;
-  restartInterval?: number; // in minutes, optional auto-restart interval
-  initializationOptions?: unknown; // LSP initialization options
+  restartInterval?: number;
+  initializationOptions?: unknown;
+  role?: 'primary' | 'lint';
 }
 
 export interface Config {
@@ -169,7 +170,6 @@ export interface DocumentDiagnosticReport {
   items?: Diagnostic[];
 }
 
-// Call Hierarchy types
 export interface CallHierarchyItem {
   name: string;
   kind: SymbolKind;
@@ -201,4 +201,123 @@ export interface CallHierarchyOutgoingCall {
     start: Position;
     end: Position;
   }>;
+}
+
+export interface Range {
+  start: Position;
+  end: Position;
+}
+
+export interface MarkupContent {
+  kind: 'markdown' | 'plaintext';
+  value: string;
+}
+
+export interface TextEdit {
+  range: Range;
+  newText: string;
+}
+
+export interface WorkspaceEdit {
+  changes?: Record<string, TextEdit[]>;
+  documentChanges?: Array<{
+    textDocument?: { uri: string; version?: number };
+    edits?: TextEdit[];
+  }>;
+}
+
+export interface CompletionItem {
+  label: string;
+  kind?: number;
+  detail?: string;
+  documentation?: string | MarkupContent;
+  insertText?: string;
+  sortText?: string;
+  filterText?: string;
+  data?: unknown;
+}
+
+export interface CompletionList {
+  isIncomplete: boolean;
+  items: CompletionItem[];
+}
+
+export interface ParameterInformation {
+  label: string | [number, number];
+  documentation?: string | MarkupContent;
+}
+
+export interface SignatureInformation {
+  label: string;
+  documentation?: string | MarkupContent;
+  parameters?: ParameterInformation[];
+  activeParameter?: number;
+}
+
+export interface SignatureHelp {
+  signatures: SignatureInformation[];
+  activeSignature?: number;
+  activeParameter?: number;
+}
+
+export interface Command {
+  title: string;
+  command: string;
+  arguments?: unknown[];
+}
+
+export interface CodeAction {
+  title: string;
+  kind?: string;
+  diagnostics?: Diagnostic[];
+  edit?: WorkspaceEdit;
+  command?: Command;
+  data?: unknown;
+  isPreferred?: boolean;
+}
+
+export interface InlayHint {
+  position: Position;
+  label: string | Array<{ value: string }>;
+  kind?: number;
+  paddingLeft?: boolean;
+  paddingRight?: boolean;
+}
+
+export interface SemanticTokensLegend {
+  tokenTypes: string[];
+  tokenModifiers: string[];
+}
+
+export interface SemanticTokens {
+  resultId?: string;
+  data: number[];
+}
+
+export interface DecodedSemanticToken {
+  line: number;
+  character: number;
+  length: number;
+  type: string;
+  modifiers: string[];
+}
+
+export interface TypeHierarchyItem {
+  name: string;
+  kind: SymbolKind;
+  uri: string;
+  range: Range;
+  selectionRange: Range;
+  detail?: string;
+  data?: unknown;
+}
+
+export interface ServerDiagnostics {
+  server: string;
+  diagnostics: Diagnostic[];
+}
+
+export interface SourcedCodeAction {
+  server: string;
+  action: Command | CodeAction;
 }

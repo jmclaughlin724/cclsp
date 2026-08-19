@@ -1,4 +1,4 @@
-import { resolvePath, textResult } from './helpers.js';
+import { requireNumber, requireString, resolvePath, textResult } from './helpers.js';
 import type { ToolDefinition } from './registry.js';
 
 export const getHoverTool: ToolDefinition = {
@@ -24,11 +24,9 @@ export const getHoverTool: ToolDefinition = {
     required: ['file_path', 'line', 'character'],
   },
   handler: async (args, client) => {
-    const { file_path, line, character } = args as {
-      file_path: string;
-      line: number;
-      character: number;
-    };
+    const file_path = requireString(args, 'file_path');
+    const line = requireNumber(args, 'line');
+    const character = requireNumber(args, 'character');
     const absolutePath = resolvePath(file_path);
 
     try {

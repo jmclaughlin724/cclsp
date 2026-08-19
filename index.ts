@@ -2,18 +2,26 @@
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+
 import { logger } from './src/logger.js';
 import { LSPClient } from './src/lsp-client.js';
+import { codeActionTools } from './src/tools/code-actions.js';
+import { completionTools } from './src/tools/completion.js';
 import { diagnosticsTools } from './src/tools/diagnostics.js';
 import { hoverTools } from './src/tools/hover.js';
+import { inlayHintTools } from './src/tools/inlay-hints.js';
 import { navigationTools } from './src/tools/navigation.js';
+import { pythonRefactorTools } from './src/tools/python-refactor.js';
 import { refactoringTools } from './src/tools/refactoring.js';
 import { registerTools } from './src/tools/registry.js';
+import { semanticTokenTools } from './src/tools/semantic-tokens.js';
 import { serverTools } from './src/tools/server.js';
+import { signatureHelpTools } from './src/tools/signature-help.js';
 import { symbolTools } from './src/tools/symbols.js';
+import { typeHierarchyTools } from './src/tools/type-hierarchy.js';
 import { VERSION } from './src/version.js';
+import { ropeWorker } from './src/workers/rope-worker.js';
 
-// Handle subcommands
 const args = process.argv.slice(2);
 if (args.length > 0) {
   const subcommand = args[0];
@@ -53,6 +61,13 @@ const allTools = [
   ...hoverTools,
   ...symbolTools,
   ...serverTools,
+  ...completionTools,
+  ...signatureHelpTools,
+  ...codeActionTools,
+  ...inlayHintTools,
+  ...semanticTokenTools,
+  ...typeHierarchyTools,
+  ...pythonRefactorTools,
 ];
 
 registerTools(server, allTools, lspClient);
@@ -78,7 +93,7 @@ function shutdown(reason: string, exitCode = 0, closeServer = true): Promise<voi
   forceExitTimer.unref();
 
   shutdownPromise = (async () => {
-    await lspClient.dispose();
+    await Promise.allSettled([lspClient.dispose(), ropeWorker.dispose()]);
     if (closeServer) {
       await server.close();
     }

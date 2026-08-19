@@ -1,4 +1,4 @@
-import { textResult } from './helpers.js';
+import { optionalStringArray, textResult } from './helpers.js';
 import type { ToolDefinition } from './registry.js';
 
 export const restartServerTool: ToolDefinition = {
@@ -17,7 +17,7 @@ export const restartServerTool: ToolDefinition = {
     },
   },
   handler: async (args, client) => {
-    const { extensions } = args as { extensions?: string[] };
+    const extensions = optionalStringArray(args, 'extensions');
 
     try {
       const result = await client.restartServers(extensions);

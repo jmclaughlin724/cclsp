@@ -1,26 +1,22 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
-import { LANGUAGE_SERVERS, generateConfig } from './language-servers.js';
+
+import { type GeneratedConfig, LANGUAGE_SERVERS, generateConfig } from './language-servers.js';
 import { buildMCPArgs, generateMCPCommand } from './setup.js';
-
-// Type for generated config
-interface GeneratedConfig {
-  servers: Array<{
-    extensions: string[];
-    command: string[];
-    rootDir: string;
-    restartInterval?: number;
-  }>;
-}
-
-// Mock fs module
-mock.module('node:fs', () => ({
-  writeFileSync: mock(() => {}),
+const realFs = require('node:fs');
+const writeFileSyncMock = mock((path: string | URL, data: unknown, options?: unknown) => {
+  const name = String(path);
+  if (name.endsWith('cclsp.json') || name.endsWith('test-config.json')) {
+    return;
+  }
+  return realFs.writeFileSync(path, data, options);
+});
+void mock.module('node:fs', () => ({
+  ...realFs,
+  writeFileSync: writeFileSyncMock,
 }));
 
-// Mock inquirer module
 const mockPrompt = mock(() => Promise.resolve({}));
-mock.module('inquirer', () => ({
+void mock.module('inquirer', () => ({
   default: {
     prompt: mockPrompt,
   },
@@ -30,14 +26,12 @@ describe('LANGUAGE_SERVERS', () => {
   test('should contain expected language servers', () => {
     expect(LANGUAGE_SERVERS.length).toBeGreaterThan(10);
 
-    // Check that TypeScript server exists
     const tsServer = LANGUAGE_SERVERS.find((server) => server.name === 'typescript');
     expect(tsServer).toBeDefined();
     expect(tsServer?.displayName).toBe('TypeScript/JavaScript');
     expect(tsServer?.extensions).toContain('ts');
     expect(tsServer?.extensions).toContain('js');
 
-    // Check that Python server exists
     const pyServer = LANGUAGE_SERVERS.find((server) => server.name === 'python');
     expect(pyServer).toBeDefined();
     expect(pyServer?.displayName).toBe('Python');
@@ -64,10 +58,13 @@ describe('LANGUAGE_SERVERS', () => {
     expect(uniqueNames.size).toBe(names.length);
   });
 
-  test('should have unique extensions across servers', () => {
+  test('should have unique extensions across primary servers', () => {
     const extensionToServer = new Map<string, string>();
 
     for (const server of LANGUAGE_SERVERS) {
+      if (server.role === 'lint') {
+        continue;
+      }
       for (const ext of server.extensions) {
         if (extensionToServer.has(ext)) {
           throw new Error(
@@ -91,10 +88,10 @@ describe('generateConfig', () => {
   test('should generate config for single language', () => {
     const config = generateConfig(['typescript']);
     expect(config).toHaveProperty('servers');
-    expect(Array.isArray((config as GeneratedConfig).servers)).toBe(true);
-    expect((config as GeneratedConfig).servers).toHaveLength(1);
+    expect(Array.isArray(config.servers)).toBe(true);
+    expect(config.servers).toHaveLength(1);
 
-    const server = (config as GeneratedConfig).servers[0];
+    const server = config.servers[0];
     expect(server).toBeDefined();
     expect(server?.extensions).toContain('ts');
     expect(server?.extensions).toContain('js');
@@ -105,41 +102,39 @@ describe('generateConfig', () => {
   test('should generate config for multiple languages', () => {
     const config = generateConfig(['typescript', 'python', 'go']);
     expect(config).toHaveProperty('servers');
-    expect(Array.isArray((config as GeneratedConfig).servers)).toBe(true);
-    expect((config as GeneratedConfig).servers).toHaveLength(3);
+    expect(Array.isArray(config.servers)).toBe(true);
+    expect(config.servers).toHaveLength(3);
 
-    const serverNames = (config as GeneratedConfig).servers.map(
-      (s: GeneratedConfig['servers'][0]) => {
-        if (s.extensions.includes('ts')) return 'typescript';
-        if (s.extensions.includes('py')) return 'python';
-        if (s.extensions.includes('go')) return 'go';
-        return 'unknown';
-      }
-    );
+    const serverNames = config.servers.map((s: GeneratedConfig['servers'][0]) => {
+      if (s.extensions.includes('ts')) return 'typescript';
+      if (s.extensions.includes('py')) return 'python';
+      if (s.extensions.includes('go')) return 'go';
+      return 'unknown';
+    });
 
     expect(serverNames).toContain('typescript');
     expect(serverNames).toContain('python');
     expect(serverNames).toContain('go');
   });
 
-  test('should include restartInterval for Python server', () => {
+  test('should include initializationOptions for Python server', () => {
     const config = generateConfig(['python']);
     expect(config).toHaveProperty('servers');
-    expect(Array.isArray((config as GeneratedConfig).servers)).toBe(true);
-    expect((config as GeneratedConfig).servers).toHaveLength(1);
+    expect(Array.isArray(config.servers)).toBe(true);
+    expect(config.servers).toHaveLength(1);
 
-    const pythonServer = (config as GeneratedConfig).servers[0];
+    const pythonServer = config.servers[0];
     expect(pythonServer?.extensions).toContain('py');
-    expect(pythonServer?.restartInterval).toBe(5);
+    expect(pythonServer?.initializationOptions).toBeDefined();
   });
 
   test('should not include restartInterval for servers without it configured', () => {
     const config = generateConfig(['typescript']);
     expect(config).toHaveProperty('servers');
-    expect(Array.isArray((config as GeneratedConfig).servers)).toBe(true);
-    expect((config as GeneratedConfig).servers).toHaveLength(1);
+    expect(Array.isArray(config.servers)).toBe(true);
+    expect(config.servers).toHaveLength(1);
 
-    const typescriptServer = (config as GeneratedConfig).servers[0];
+    const typescriptServer = config.servers[0];
     expect(typescriptServer?.extensions).toContain('ts');
     expect(typescriptServer?.restartInterval).toBeUndefined();
   });
@@ -147,9 +142,9 @@ describe('generateConfig', () => {
   test('should handle invalid language names gracefully', () => {
     const config = generateConfig(['nonexistent', 'typescript']);
     expect(config).toHaveProperty('servers');
-    expect((config as GeneratedConfig).servers).toHaveLength(1);
+    expect(config.servers).toHaveLength(1);
 
-    const server = (config as GeneratedConfig).servers[0];
+    const server = config.servers[0];
     expect(server).toBeDefined();
     expect(server?.extensions).toContain('ts');
   });
@@ -158,11 +153,9 @@ describe('generateConfig', () => {
     const config = generateConfig(['typescript', 'python']);
     const jsonString = JSON.stringify(config, null, 2);
 
-    // Should be parseable
     expect(() => JSON.parse(jsonString)).not.toThrow();
 
-    // Should contain expected structure
-    const parsed = JSON.parse(jsonString);
+    const parsed: GeneratedConfig = JSON.parse(jsonString);
     expect(parsed.servers).toBeDefined();
     expect(Array.isArray(parsed.servers)).toBe(true);
 
@@ -177,18 +170,16 @@ describe('generateConfig', () => {
     const config1 = generateConfig(['python', 'typescript']);
     const config2 = generateConfig(['typescript']);
 
-    const servers1 = (config1 as GeneratedConfig).servers;
-    const servers2 = (config2 as GeneratedConfig).servers;
+    const servers1 = config1.servers;
+    const servers2 = config2.servers;
 
     expect(servers1).toHaveLength(2);
     expect(servers2).toHaveLength(1);
 
-    // Check that both servers are included in first config
     const extensions1 = servers1.flatMap((s: GeneratedConfig['servers'][0]) => s.extensions);
     expect(extensions1).toContain('py');
     expect(extensions1).toContain('ts');
 
-    // Check that only TypeScript is in second config
     const extensions2 = servers2.flatMap((s: GeneratedConfig['servers'][0]) => s.extensions);
     expect(extensions2).toContain('ts');
     expect(extensions2).not.toContain('py');
@@ -198,24 +189,21 @@ describe('generateConfig', () => {
 describe('setup CLI integration', () => {
   beforeEach(() => {
     mockPrompt.mockClear();
-    (writeFileSync as unknown as ReturnType<typeof mock>).mockClear();
+    writeFileSyncMock.mockClear();
   });
 
   test('should handle language selection workflow', async () => {
-    // Mock user selecting TypeScript and Python
     mockPrompt
       .mockResolvedValueOnce({ selectedLanguages: ['typescript', 'python'] })
       .mockResolvedValueOnce({ configPath: './test-config.json' })
       .mockResolvedValueOnce({ shouldProceed: true })
       .mockResolvedValueOnce({ viewConfig: false });
 
-    // Import and run the main function (we need to refactor setup.ts to export main for testing)
-    // For now, just test the components we can test
     const config = generateConfig(['typescript', 'python']);
     const configJson = JSON.stringify(config, null, 2);
 
     expect(configJson).toContain('typescript-language-server');
-    expect(configJson).toContain('pylsp');
+    expect(configJson).toContain('pyright-langserver');
   });
 
   test('should generate correct file content', () => {
@@ -223,16 +211,13 @@ describe('setup CLI integration', () => {
     const config = generateConfig(selectedLanguages);
     const configJson = JSON.stringify(config, null, 2);
 
-    // Verify the generated JSON contains expected elements
     expect(configJson).toContain('typescript-language-server');
     expect(configJson).toContain('gopls');
     expect(configJson).toContain('rust-analyzer');
 
-    // Verify structure
-    const parsed = JSON.parse(configJson);
+    const parsed: GeneratedConfig = JSON.parse(configJson);
     expect(parsed.servers).toHaveLength(3);
 
-    // Verify each server has required properties
     for (const server of parsed.servers) {
       expect(server).toHaveProperty('extensions');
       expect(server).toHaveProperty('command');
@@ -244,11 +229,11 @@ describe('setup CLI integration', () => {
 
 describe('Path execution tests', () => {
   test('should handle actual file system paths', () => {
-    const testCases = [
-      { path: '/tmp/test project/config.json', platform: 'darwin' as NodeJS.Platform },
-      { path: 'C:\\Program Files\\My App\\config.json', platform: 'win32' as NodeJS.Platform },
-      { path: '/home/user/.config/claude/cclsp.json', platform: 'linux' as NodeJS.Platform },
-      { path: 'C:\\Users\\test\\AppData\\cclsp.json', platform: 'win32' as NodeJS.Platform },
+    const testCases: Array<{ path: string; platform: NodeJS.Platform }> = [
+      { path: '/tmp/test project/config.json', platform: 'darwin' },
+      { path: 'C:\\Program Files\\My App\\config.json', platform: 'win32' },
+      { path: '/home/user/.config/claude/cclsp.json', platform: 'linux' },
+      { path: 'C:\\Users\\test\\AppData\\cclsp.json', platform: 'win32' },
     ];
 
     for (const { path, platform } of testCases) {
@@ -261,8 +246,6 @@ describe('Path execution tests', () => {
       const envArg = args.find((arg) => arg.startsWith('CCLSP_CONFIG_PATH='));
       const argsQuoted = envArg ? envArg.includes('"') : false;
 
-      // Windows paths with spaces should be quoted
-      // Non-Windows paths with spaces should be escaped
       if (hasSpaces) {
         if (isWindows) {
           expect(commandQuoted).toBe(true);
@@ -279,7 +262,6 @@ describe('Path execution tests', () => {
         expect(argsQuoted).toBe(false);
       }
 
-      // Verify the structure is valid
       expect(command).toContain('claude mcp add cclsp');
       if (isWindows) {
         expect(command).toContain('cmd /c npx cclsp@latest');
@@ -294,13 +276,11 @@ describe('Path execution tests', () => {
   });
 
   test('should generate valid executable commands', () => {
-    // Test that generated commands have correct structure
     const testPath = '/path with spaces/config.json';
     const isWindows = process.platform === 'win32';
     const command = generateMCPCommand(testPath, false);
     const args = buildMCPArgs(testPath, false);
 
-    // Command should be properly formatted based on platform
     if (isWindows) {
       expect(command).toContain('claude mcp add cclsp cmd /c npx cclsp@latest');
       expect(command).toContain('--env CCLSP_CONFIG_PATH=');
@@ -309,22 +289,19 @@ describe('Path execution tests', () => {
       expect(command).toContain('--env CCLSP_CONFIG_PATH=');
     }
 
-    // Args should be properly structured for spawn/exec
     expect(args[0]).toBe('mcp');
     expect(args[1]).toBe('add');
     expect(args[2]).toBe('cclsp');
-    // Command comes after name
+
     expect(args[3]).toBe(isWindows ? 'cmd' : 'npx');
-    // --env should come after command
+
     const envIndex = args.indexOf('--env');
     expect(envIndex).toBeGreaterThan(3);
 
-    // Environment variable should be properly formatted
     const envArg = args.find((arg) => arg.startsWith('CCLSP_CONFIG_PATH='));
     expect(envArg).toBeDefined();
     expect(envArg).toContain('=');
 
-    // Path with spaces handling based on platform
     if (testPath.includes(' ')) {
       if (isWindows) {
         expect(envArg).toBe(`CCLSP_CONFIG_PATH="${testPath}"`);
@@ -339,28 +316,22 @@ describe('Path execution tests', () => {
   });
 
   test('should handle paths with spaces in command generation', () => {
-    // Test with a hypothetical path with spaces (doesn't need to exist for command generation)
     const pathWithSpaces = '/Users/test user/My Documents/project/.claude/cclsp.json';
     const escapedPath = pathWithSpaces.replace(/ /g, '\\ ');
 
-    // Generate command and args for macOS/Linux (escapes spaces)
     const macCommand = generateMCPCommand(pathWithSpaces, false, 'darwin');
     const macArgs = buildMCPArgs(pathWithSpaces, false, 'darwin');
 
-    // The path should contain spaces
     expect(pathWithSpaces).toContain(' ');
 
-    // Verify escaping for path with spaces in command (non-Windows platforms)
     expect(macCommand).toContain(escapedPath);
     expect(macCommand).toContain('CCLSP_CONFIG_PATH=');
     expect(macCommand).not.toContain(`"${pathWithSpaces}"`);
 
-    // Check if the env arg contains escaped spaces (not quotes)
     const macEnvArg = macArgs.find((arg) => arg.startsWith('CCLSP_CONFIG_PATH='));
     expect(macEnvArg).toBeDefined();
     expect(macEnvArg).toBe(`CCLSP_CONFIG_PATH=${escapedPath}`);
 
-    // Windows should still use quotes
     const winCommand = generateMCPCommand(pathWithSpaces, false, 'win32');
     const winArgs = buildMCPArgs(pathWithSpaces, false, 'win32');
 
@@ -368,7 +339,6 @@ describe('Path execution tests', () => {
     const winEnvArg = winArgs.find((arg) => arg.startsWith('CCLSP_CONFIG_PATH='));
     expect(winEnvArg).toBe(`CCLSP_CONFIG_PATH="${pathWithSpaces}"`);
 
-    // Verify command structure
     expect(macCommand).toContain('claude mcp add cclsp');
     expect(macCommand).toContain('npx cclsp@latest');
     expect(macArgs).toEqual(expect.arrayContaining(['mcp', 'add', 'cclsp']));
@@ -380,7 +350,6 @@ describe('Windows platform support', () => {
     const configPath = '/path/to/config.json';
     const isUser = false;
 
-    // Test Windows platform
     const windowsCommand = generateMCPCommand(configPath, isUser, 'win32');
     expect(windowsCommand).toContain('cmd /c npx cclsp@latest');
     expect(windowsCommand).toContain('CCLSP_CONFIG_PATH=');
@@ -391,13 +360,11 @@ describe('Windows platform support', () => {
     const configPath = '/path/to/config.json';
     const isUser = false;
 
-    // Test macOS platform
     const macCommand = generateMCPCommand(configPath, isUser, 'darwin');
     expect(macCommand).not.toContain('cmd /c');
     expect(macCommand).toContain('npx cclsp@latest');
     expect(macCommand).toContain('CCLSP_CONFIG_PATH=');
 
-    // Test Linux platform
     const linuxCommand = generateMCPCommand(configPath, isUser, 'linux');
     expect(linuxCommand).not.toContain('cmd /c');
     expect(linuxCommand).toContain('npx cclsp@latest');
@@ -406,12 +373,10 @@ describe('Windows platform support', () => {
   test('should add --scope user flag when isUser is true', () => {
     const configPath = '/path/to/config.json';
 
-    // Test with user scope on Windows
     const windowsUserCommand = generateMCPCommand(configPath, true, 'win32');
     expect(windowsUserCommand).toContain('--scope user');
     expect(windowsUserCommand).toContain('cmd /c npx cclsp@latest');
 
-    // Test with user scope on macOS
     const macUserCommand = generateMCPCommand(configPath, true, 'darwin');
     expect(macUserCommand).toContain('--scope user');
     expect(macUserCommand).not.toContain('cmd /c');
@@ -421,7 +386,6 @@ describe('Windows platform support', () => {
     const absoluteConfigPath = '/absolute/path/to/config.json';
     const isUser = false;
 
-    // Test Windows platform (no spaces in path, so no quotes)
     const windowsArgs = buildMCPArgs(absoluteConfigPath, isUser, 'win32');
     expect(windowsArgs).toEqual([
       'mcp',
@@ -440,7 +404,6 @@ describe('Windows platform support', () => {
     const absoluteConfigPath = '/absolute/path/to/config.json';
     const isUser = false;
 
-    // Test macOS platform (no quotes)
     const macArgs = buildMCPArgs(absoluteConfigPath, isUser, 'darwin');
     expect(macArgs).toEqual([
       'mcp',
@@ -452,7 +415,6 @@ describe('Windows platform support', () => {
       `CCLSP_CONFIG_PATH=${absoluteConfigPath}`,
     ]);
 
-    // Test Linux platform (no quotes)
     const linuxArgs = buildMCPArgs(absoluteConfigPath, isUser, 'linux');
     expect(linuxArgs).toEqual([
       'mcp',
@@ -468,7 +430,6 @@ describe('Windows platform support', () => {
   test('should build MCP args with user scope', () => {
     const absoluteConfigPath = '/absolute/path/to/config.json';
 
-    // Test Windows with user scope (no spaces in path, so no quotes)
     const windowsUserArgs = buildMCPArgs(absoluteConfigPath, true, 'win32');
     expect(windowsUserArgs).toEqual([
       'mcp',
@@ -484,7 +445,6 @@ describe('Windows platform support', () => {
       `CCLSP_CONFIG_PATH=${absoluteConfigPath}`,
     ]);
 
-    // Test macOS with user scope (no quotes)
     const macUserArgs = buildMCPArgs(absoluteConfigPath, true, 'darwin');
     expect(macUserArgs).toEqual([
       'mcp',
@@ -503,7 +463,6 @@ describe('Windows platform support', () => {
     const configPath = '/path/to/config.json';
     const absoluteConfigPath = '/absolute/path/to/config.json';
 
-    // Test all common platforms
     const platforms: NodeJS.Platform[] = [
       'win32',
       'darwin',
@@ -536,7 +495,6 @@ describe('Windows platform support', () => {
     const escapedPath = configPathWithSpaces.replace(/ /g, '\\ ');
     const isUser = false;
 
-    // Test on macOS/Linux - escape spaces instead of quotes
     const macCommandWithSpaces = generateMCPCommand(configPathWithSpaces, isUser, 'darwin');
     expect(macCommandWithSpaces).not.toContain('CCLSP_CONFIG_PATH="');
     expect(macCommandWithSpaces).not.toContain(`"${configPathWithSpaces}"`);
@@ -546,7 +504,6 @@ describe('Windows platform support', () => {
     expect(macCommandWithoutSpaces).not.toContain('CCLSP_CONFIG_PATH="');
     expect(macCommandWithoutSpaces).toContain(`CCLSP_CONFIG_PATH=${configPathWithoutSpaces}`);
 
-    // Test on Windows - quotes for paths with spaces
     const winCommandWithSpaces = generateMCPCommand(configPathWithSpaces, isUser, 'win32');
     expect(winCommandWithSpaces).toContain('CCLSP_CONFIG_PATH="');
     expect(winCommandWithSpaces).toContain(`"${configPathWithSpaces}"`);
@@ -562,7 +519,6 @@ describe('Windows platform support', () => {
     const escapedPath = absolutePathWithSpaces.replace(/ /g, '\\ ');
     const isUser = false;
 
-    // Test on macOS/Linux - escape spaces instead of quotes
     const macArgsWithSpaces = buildMCPArgs(absolutePathWithSpaces, isUser, 'darwin');
     const macEnvArgWithSpaces = macArgsWithSpaces.find((arg) =>
       arg.startsWith('CCLSP_CONFIG_PATH=')
@@ -579,7 +535,6 @@ describe('Windows platform support', () => {
     expect(macEnvArgWithoutSpaces).not.toContain('"');
     expect(macEnvArgWithoutSpaces).toBe(`CCLSP_CONFIG_PATH=${absolutePathWithoutSpaces}`);
 
-    // Test on Windows - quotes for paths with spaces
     const winArgsWithSpaces = buildMCPArgs(absolutePathWithSpaces, isUser, 'win32');
     const winEnvArgWithSpaces = winArgsWithSpaces.find((arg) =>
       arg.startsWith('CCLSP_CONFIG_PATH=')
