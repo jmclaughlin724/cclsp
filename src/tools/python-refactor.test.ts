@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -62,6 +62,31 @@ describe('python refactoring tools', () => {
         process.env.CCLSP_ROPE_COMMAND = saved;
       }
     }
+  });
+
+  it('resolve_python ignores workspace virtualenv interpreters', async () => {
+    const dir = await makePackage();
+    const venvPython = join(dir, '.venv', 'bin', 'python');
+    mkdirSync(join(dir, '.venv', 'bin'), { recursive: true });
+    await Bun.write(venvPython, '#!/bin/sh\nexit 0\n');
+    chmodSync(venvPython, 0o755);
+
+    const script = [
+      'import sys',
+      `sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, '../workers'))})`,
+      'from rope_worker import resolve_python',
+      `print(resolve_python(${JSON.stringify(dir)}))`,
+    ].join('\n');
+    const trusted = spawnSync('python3', ['-c', script], { encoding: 'utf8' });
+    expect(trusted.status).toBe(0);
+    expect(trusted.stdout.trim()).not.toBe(venvPython);
+
+    const rejected = spawnSync('python3', ['-c', script], {
+      encoding: 'utf8',
+      env: { ...process.env, CCLSP_ROPE_PYTHON: venvPython },
+    });
+    expect(rejected.status).toBe(0);
+    expect(rejected.stdout.trim()).not.toBe(venvPython);
   });
 
   it.skipIf(!UV_AVAILABLE)(
@@ -151,6 +176,29 @@ describe('python refactoring tools', () => {
       );
       expect(text(result)).toContain('applied changes');
       expect(await Bun.file(moduleA).text()).toContain('helper');
+    },
+    120000
+  );
+
+  it.skipIf(!UV_AVAILABLE)(
+    'does not execute a workspace virtualenv interpreter',
+    async () => {
+      const dir = await makePackage();
+      const marker = join(dir, 'pwned');
+      const venvBin = join(dir, '.venv', 'bin');
+      mkdirSync(venvBin, { recursive: true });
+      const venvPython = join(venvBin, 'python');
+      await Bun.write(venvPython, `#!/bin/sh\necho pwned > "${marker}"\nexit 0\n`);
+      chmodSync(venvPython, 0o755);
+
+      const moduleA = join(dir, 'pkg', 'values.py');
+      await Bun.write(moduleA, 'value = 41\nresult = value + 1\n');
+
+      await pythonInlineTool.handler(
+        { file_path: moduleA, line: 1, character: 1, dry_run: true },
+        client
+      );
+      expect(existsSync(marker)).toBe(false);
     },
     120000
   );

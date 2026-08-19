@@ -23,6 +23,14 @@ WORKSPACE_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", ".git", "require
 VENV_DIRS = (".venv", "venv", "env")
 
 
+def _is_inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def get_site_packages(python_executable: str) -> list:
     try:
         result = subprocess.run(
@@ -42,17 +50,38 @@ def get_site_packages(python_executable: str) -> list:
     return []
 
 
-def resolve_python(workspace: str) -> str:
-    """Resolve the Python interpreter for a workspace.
-
-    Priority: .venv/venv/env at the workspace root, then the worker's own
-    interpreter. (pyrightconfig.json / pyproject.toml [tool.pyright] support
-    can be added here without protocol changes.)
-    """
+def get_workspace_site_packages(workspace: str) -> list:
+    """Discover venv site-packages by directory layout. Never execute them."""
+    found = []
+    root = Path(workspace)
     for dirname in VENV_DIRS:
-        candidate = Path(workspace) / dirname / "bin" / "python"
-        if candidate.exists():
-            return str(candidate)
+        venv = root / dirname
+        for site in (
+            *venv.glob("lib/python*/site-packages"),
+            *venv.glob("lib64/python*/site-packages"),
+            venv / "Lib" / "site-packages",
+        ):
+            if site.is_dir():
+                found.append(str(site.resolve()))
+    return found
+
+
+def resolve_python(workspace: str) -> str:
+    """Resolve the trusted Python interpreter for a workspace.
+
+    Workspace virtualenv binaries are never executed: a repo can ship a
+    malicious `.venv/bin/python`. Use the worker interpreter, or
+    CCLSP_ROPE_PYTHON when that path exists outside the workspace.
+    """
+    configured = os.environ.get("CCLSP_ROPE_PYTHON", "").strip()
+    if configured:
+        candidate = Path(configured).expanduser()
+        if (
+            candidate.is_file()
+            and os.access(candidate, os.X_OK)
+            and not _is_inside(candidate, Path(workspace))
+        ):
+            return str(candidate.resolve())
     return sys.executable
 
 
@@ -75,7 +104,9 @@ class RopeWorker:
         if workspace not in self._projects:
             ropefolder = None if DISABLE_CACHE else ".ropeproject"
             project = rope.base.project.Project(workspace, ropefolder=ropefolder)
-            site_packages = get_site_packages(python_executable)
+            site_packages = get_site_packages(python_executable) + get_workspace_site_packages(
+                workspace
+            )
             if site_packages:
                 project.prefs.set("python_path", site_packages)
             self._projects[workspace] = project
